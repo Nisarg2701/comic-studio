@@ -1,0 +1,25 @@
+# Private by default: only the app itself is public.
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/blood-craft/
+/build/
+/dist/
+/.blood/
+/scratch/
+/private/
+graphify-out/
+design-md/
+*.sup
+*.bak
+*.log
+*.pdf
+*.exe
+*.obj
+*.lib
+*.pdb
+.env*
+comic-studio-data/
+
+__pycache__/
+/docs/private/
