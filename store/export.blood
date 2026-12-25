@@ -1,0 +1,129 @@
+namespace comic
+
+/// Limits for a .sup: two small text files. Anything bigger or stranger is refused before it is unpacked.
+fn sup_limits() -> zip.Options {
+    zip.Options { max_entries: 64, max_archive_bytes: 67_108_864, max_entry_bytes: 67_108_864, max_inflated_bytes: 134_217_728, max_inflate_bytes: 134_217_728 }
+}
+
+/// The text lines and the preferences of a .sup file.
+pub fn read_sup(bytes: [u8]) -> (Vec<str>, str) fails { Refused } {
+    let a = zip.Archive.from_bytes_with(bytes, sup_limits()) catch { _ => fail Refused { why: "not a Superscript file" } }
+    let b = a.bytes("script.json", sup_limits()) catch { _ => fail Refused { why: "the file has no script.json" } }
+    let t = std.text.from_utf8(b) catch { _ => fail Refused { why: "script.json is not UTF-8" } }
+    let p = std.text.from_utf8(a.bytes("preferences.json", sup_limits()) ?? Vec.new()) ?? ""
+    (sup_text(t)?, p)
+}
+
+pub fn write_sup(lines: Vec<str>, prefs: str) -> Vec<u8> fails { Refused } {
+    let a = zip.Archive.new()
+    a.put("preferences.json", std.bytes.of_str(if prefs == "" { "{}" } else { prefs }), .Stored) catch { _ => fail Refused { why: "could not build the file" } }
+    a.put("script.json", std.bytes.of_str(sup_delta(lines)), .Stored) catch { _ => fail Refused { why: "could not build the file" } }
+    a.to_bytes()
+}
+
+/// Reads a .sup as a new script of `story`. Nothing is lost: if a line could not be placed, the import is refused.
+pub fn import_sup(root: str, story: str, name: str, file: str, mut ids: Ids) -> str needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    if name == "" { fail Refused { why: "a script needs a name" } }
+    let st = load_story(root, story)?
+    let b = std.sys.Fs.read_regular_bounded(file, 67_108_864) catch { e => fail Refused { why: io_why(e) } }
+    let (lines, _) = read_sup(b.view_of())?
+    let back: Map<str, str> = Map.new()
+    let ns = st.numbers()
+    for i in 0..ns.len() { back.insert(ns[i].clone(), st.beats[i].id.clone()) }
+    let id = fresh_id(name, script_ids(root, story))
+    let s = sup_parse(lines, back, mut ids, id, story, name)
+    if s.pages.len() == 0 { fail Refused { why: "the file has no pages" } }
+    if words_of(lines) != words_of(sup_lines(s, number_map(st))) { fail Refused { why: "the file uses a layout this app cannot keep word for word" } }
+    create(root, "$story/$id", std.json.encode(s))?
+    "$story/$id"
+}
+
+/// Everything but the spacing, for checking that nothing was lost.
+fn words_of(lines: Vec<str>) -> str {
+    let out = ""
+    for l in lines { for w in l.split(" ") { if w != "" { out.push(w) } } }
+    out
+}
+
+/// A script as readable Markdown.
+pub fn script_to_md(s: Script, numbers: Map<str, str>) -> str {
+    let out = "# ${if s.title == "" { s.name } else { s.title }}\n"
+    for i in 0..s.pages.len() {
+        let p = s.pages[i].clone()
+        out.push("\n## Page ${i + 1}${if p.title == "" { "" } else { ": ${p.title}" }}\n")
+        if p.lead != "" { out.push("\n${p.lead}\n") }
+        let on = s.panels_of(p.id)
+        for k in 0..on.len() {
+            let q = s.panels[on[k]].clone()
+            out.push("\n**Panel ${k + 1}.**${if q.shot == "" { "" } else { " ${q.shot}." }} ${q.text.replace("\n", " ")}\n")
+            let bs: Vec<str> = []
+            for b in q.beats { bs.push(numbers.lookup(b) ?? b.clone()) }
+            if bs.len() > 0 { out.push("*Beats ${std.text.join(bs, ", ")}*\n") }
+            for l in q.lines { out.push("\n> ${show_line(l)}\n") }
+        }
+    }
+    out
+}
+
+fn put_file(out: str, bytes: [u8]) needs { std.sys.Fs } fails { Refused } {
+    std.sys.Fs.write_atomic(out, bytes) catch { e => fail Refused { why: io_why(e) } }
+}
+
+/// Writes a document to `out` and returns the path. Never writes into the data folder.
+pub fn export_doc(root: str, doc: str, format: str, out: str, version: u64, page: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused } {
+    if out == "" { fail Refused { why: "say which file to write" } }
+    let full = std.path.normalize(std.sys.Fs.resolve(std.path.parent(out) ?? ".") catch { e => fail Refused { why: io_why(e) } })
+    let home = std.path.normalize(std.sys.Fs.resolve(root) catch { e => fail Refused { why: io_why(e) } })
+    if std.text.lower("$full/").replace("\\", "/").starts_with(std.text.lower("$home/").replace("\\", "/")) { fail Refused { why: "exports go outside the data folder" } }
+    if format == "json" { put_file(out, std.bytes.of_str(read_doc(key_path(root, doc)?)?))?; return out.clone() }
+    if doc.starts_with("@") {
+        let c = load_character(root, doc)?
+        if format == "md" { put_file(out, std.bytes.of_str(character_to_md(c)))?; return out.clone() }
+        fail Refused { why: "a character sheet is exported as md or json" }
+    }
+    if !doc.contains("/") {
+        let s = load_story(root, doc)?
+        if format == "md" { put_file(out, std.bytes.of_str(story_to_md(s)))?; return out.clone() }
+        if format == "pdf" { put_file(out, pdf_story(s))?; return out.clone() }
+        fail Refused { why: "a storyboard is exported as md, pdf or json" }
+    }
+    let s = if version > 0 { load_version(root, doc, version)?.script } else { load_script(root, doc)? }
+    let numbers = number_map(load_story(root, s.story)?)
+    if format == "md" { put_file(out, std.bytes.of_str(script_to_md(s, numbers)))?; return out.clone() }
+    if format == "sup" { put_file(out, write_sup(sup_lines(s, numbers), "")?)?; return out.clone() }
+    if format == "pdf" { put_file(out, pdf_script(s, numbers))?; return out.clone() }
+    if format == "pages" || format == "png" { return export_pages(root, s, format, out, page)? }
+    fail Refused { why: "a script is exported as md, pdf, pages, png, sup or json" }
+}
+
+/// The folder the app was started from.
+pub fn app_dir() -> str needs { std.sys.Process } {
+    std.path.parent((std.sys.Process.self_path() ?? "").replace("\\", "/")) ?? "."
+}
+
+pub fn app_fonts() -> Fonts needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused } {
+    load_fonts("${app_dir()}/fonts", "${std.sys.Env.var("SystemRoot") ?? "C:/Windows"}/Fonts")?
+}
+
+/// Finished pages with art and lettering: one PDF, or PNG files. `page` picks one page.
+fn export_pages(root: str, s: Script, format: str, out: str, page: str) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused } {
+    let fonts = app_fonts()?
+    let from: u64 = 0
+    let to = s.pages.len()
+    if page != "" { from = s.find_page(page) catch { _ => fail Refused { why: "there is no page $page" } }; to = from + 1 }
+    let pdf = Pdf.new("")
+    let last = out.clone()
+    for i in from..to {
+        let p = page_image(root, s, i, fonts)
+        if format == "pages" {
+            let j = image.jpeg_encode(p, 92) catch { _ => fail Refused { why: "page ${i + 1} could not be written" } }
+            pdf.picture(move j, p.w, p.h)
+            continue
+        }
+        let b = image.png_encode(p) catch { _ => fail Refused { why: "page ${i + 1} could not be written" } }
+        if page == "" { last = "${if out.ends_with(".png") { out[0..out.len() - 4].clone() } else { out.clone() }}-${pad(i + 1, 3)}.png" }
+        put_file(last, b)?
+    }
+    if format == "pages" { put_file(out, pdf.bytes())? }
+    last
+}

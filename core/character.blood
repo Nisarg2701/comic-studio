@@ -1,0 +1,80 @@
+namespace comic
+
+/// Reads a character sheet written in Markdown: `# Title`, a few opening lines, then `## headings`.
+pub fn character_from_md(md: str, id: str, name: str) -> Character {
+    let ids = Ids.of(md)
+    let c = Character { id: id.clone(), name: name.clone() }
+    let text = md.replace("\r\n", "\n")
+    for l in text.split("\n") {
+        if l.starts_with("# ") && c.title == "" && c.sections.len() == 0 { c.title = l[2..].trim().clone(); continue }
+        if l.starts_with("## ") { c.sections.push(Note { id: ids.next("n"), title: l[3..].trim().clone() }); continue }
+        if c.sections.len() == 0 { c.intro.push(l); c.intro.push("\n"); continue }
+        let k = c.sections.len() - 1
+        c.sections[k].text.push(l)
+        c.sections[k].text.push("\n")
+    }
+    c.intro = trim_lines(c.intro)
+    for n in mut c.sections { n.text = trim_lines(n.text) }
+    c
+}
+
+/// Drops blank lines at both ends and keeps everything between.
+pub fn trim_lines(s: str) -> str {
+    let a: u64 = 0
+    let b = s.len()
+    while a < b && s.byte(a) == '\n' { a += 1 }
+    while b > a && (s.byte(b - 1) == '\n' || s.byte(b - 1) == ' ') { b -= 1 }
+    s[a..b].clone()
+}
+
+pub fn character_to_md(c: Character) -> str {
+    let out = "# ${if c.title == "" { c.name } else { c.title }}\n"
+    if c.intro != "" { out.push("\n${c.intro}\n") }
+    for n in c.sections { out.push("\n## ${n.title}\n\n${n.text}\n") }
+    out
+}
+
+/// Whether `name` stands in `text` as a word of its own, in any case.
+pub fn has_word(text: str, name: str) -> bool {
+    if name == "" { return false }
+    let from: u64 = 0
+    loop {
+        let .Some(at) = (try std.text.find_fold_from(text, name, from)).ok() else { return false }
+        let end = at + name.len()
+        let left = at == 0 || !wordy(text.byte(at - 1))
+        let right = end >= text.len() || !wordy(text.byte(end))
+        if left && right { return true }
+        from = at + 1
+        while from < text.len() && !text.is_char_boundary(from) { from += 1 }
+        if from >= text.len() { return false }
+    }
+}
+
+priv fn wordy(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 }
+
+/// Whether a character is in a beat or panel: named by hand, speaking, or mentioned in the action.
+pub fn appears(c: Character, by_hand: Vec<str>, lines: Vec<Line>, action: str) -> bool {
+    if by_hand.contains(c.id) { return true }
+    let names: Vec<str> = [c.name.clone()]
+    for a in c.aliases { names.push(a.clone()) }
+    for n in names {
+        if n == "" { continue }
+        let up = std.text.upper(n)
+        for l in lines { if l.who == up { return true } }
+        if has_word(action, n) { return true }
+    }
+    false
+}
+
+/// Positions of the beats a character is in.
+pub fn beats_with(s: Story, c: Character) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.beats.len() { if appears(c, s.beats[i].characters, s.beats[i].lines, s.beats[i].action) { out.push(i) } }
+    out
+}
+
+pub fn panels_with(s: Script, c: Character) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.panels.len() { if appears(c, [], s.panels[i].lines, s.panels[i].text) { out.push(i) } }
+    out
+}

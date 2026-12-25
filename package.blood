@@ -1,7 +1,11 @@
-// Comic Studio. No `.Net` in caps: a network call anywhere in this package does not compile.
 Package {
     name: "comic"
+    version: "0.1.0"
     toolchain: "0.0.23"
-    entry: "comic.app.main"
+    entry: "comic.main"
     caps: [.Fs, .Process, .Env, .Stdio, .Clock, .Random]
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+    ]
 }

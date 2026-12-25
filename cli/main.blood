@@ -1,0 +1,186 @@
+namespace comic
+
+// The command line, and the MCP server on standard input and output. Neither opens a network connection.
+
+const USAGE: str = """
+comic: read and change a Comic Studio data folder. Every answer is JSON.
+
+  comic [--data FOLDER] COMMAND [--name value ...]
+  comic [--data FOLDER] COMMAND --json '{"name": "value"}'     or --json - to read it from standard input
+  comic help COMMAND        what a command takes
+  comic mcp                 the same commands as MCP tools, over standard input and output
+
+The data folder is --data, or COMIC_DATA, or the one chosen in the app.
+
+"""
+
+/// What the app remembers between runs, in comic-settings.json beside the program.
+@derive(Eq, std.Json)
+pub struct Settings { data: str = "" }
+
+pub fn load_settings() -> Settings needs { std.sys.Fs, std.sys.Process } {
+    std.json.decode(std.sys.Fs.read_text("${app_dir()}/comic-settings.json") ?? "{}") ?? Settings {}
+}
+
+pub fn save_settings(s: Settings) needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    std.sys.Fs.write_atomic("${app_dir()}/comic-settings.json", std.bytes.of_str(std.json.encode(s))) catch { e => fail Refused { why: io_why(e) } }
+}
+
+fn say(s: str) needs { std.sys.Stdio } {
+    // The reader has gone away: there is nobody left to tell.
+    let _ = (try std.sys.Stdio.write_out(std.bytes.of_str("$s\n"))).ok()
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { start(std.os.args()) }
+}
+
+fn start(argv: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let r = try cli(argv)
+    match r {
+        .Ok(s) => { if s != "" { say(s) }; 0 }
+        .Err(e) => { say(failure(e.why)); 1 }
+    }
+}
+
+fn cli(argv: Vec<str>) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let data = std.sys.Env.var("COMIC_DATA") ?? ""
+    let i: u64 = 0
+    if argv.len() > 1 && argv[0] == "--data" { data = argv[1].clone(); i = 2 }
+    if data == "" { data = load_settings().data }
+    if i >= argv.len() || argv[i] == "help" || argv[i] == "--help" {
+        say(help_text(if i + 1 < argv.len() { argv[i + 1] } else { "" }))
+        return ""
+    }
+    let name = argv[i].clone()
+    if name == "mcp" { serve_mcp(data)?; return "" }
+    let .Some(cmd) = commands().find({ c => c.name == name }) else { fail Refused { why: "there is no command called $name; try: comic help" } }
+    if data == "" { fail Refused { why: "no data folder: use --data FOLDER, or choose one in the app" } }
+    let given: Map<str, str> = Map.new()
+    i += 1
+    let place: u64 = 0
+    while i < argv.len() {
+        let a = argv[i].clone()
+        i += 1
+        if !a.starts_with("--") {
+            // Bare words fill the command's arguments in order.
+            if place >= cmd.args.len() { fail Refused { why: "too many words after $name" } }
+            given.insert(cmd.args[place].name.clone(), a)
+            place += 1
+            continue
+        }
+        if i >= argv.len() { fail Refused { why: "$a needs a value" } }
+        if a == "--json" {
+            let text = argv[i].clone()
+            if text == "-" { text = read_stdin()? }
+            let v = std.json.Value.parse(text) catch { _ => fail Refused { why: "--json is not valid JSON" } }
+            let more = args_from_json(v)?
+            for k in more.given.keys_view() { given.insert(k.clone(), more.str(k)) }
+        } else { given.insert(a[2..].clone(), argv[i].clone()) }
+        i += 1
+    }
+    run(clean_dir(data), name, Args { given })?
+}
+
+/// Forward slashes and none at the end, so paths can be joined by hand.
+pub fn clean_dir(p: str) -> str {
+    let s = p.replace("\\", "/")
+    while s.len() > 1 && s.ends_with("/") { s = s[0..s.len() - 1].clone() }
+    s
+}
+
+fn read_stdin() -> str needs { std.sys.Stdio } fails { Refused } {
+    let b = std.sys.Stdio.read_all_bytes(MAX_DOC) catch { _ => fail Refused { why: "standard input could not be read" } }
+    b.to_str() catch { _ => fail Refused { why: "standard input is not UTF-8" } }
+}
+
+fn help_text(only: str) -> str {
+    let out = if only == "" { USAGE.clone() } else { "" }
+    for c in commands() {
+        if only != "" && c.name != only { continue }
+        out.push("${c.name}\n    ${c.help}\n")
+        if only == "" { continue }
+        for a in c.args { out.push("    --${a.name}${if a.needed { " (needed)" } else { "" }}${if a.help == "" { "" } else { "  ${a.help}" }}\n") }
+    }
+    out
+}
+
+// ---- MCP ----
+
+/// The commands as MCP tools.
+fn tools_json() -> str {
+    let out: Vec<str> = []
+    for c in commands() {
+        let props: Vec<str> = []
+        let needed: Vec<str> = []
+        for a in c.args {
+            props.push("${std.json.encode(a.name)}: {\"type\": \"string\", \"description\": ${std.json.encode(if a.help == "" { a.name } else { a.help })}}")
+            if a.needed { needed.push(std.json.encode(a.name)) }
+        }
+        out.push("{\"name\": ${std.json.encode(c.name)}, \"description\": ${std.json.encode(c.help)}, \"inputSchema\": {\"type\": \"object\", \"properties\": {${std.text.join(props, ", ")}}, \"required\": [${std.text.join(needed, ", ")}], \"additionalProperties\": false}}")
+    }
+    "[${std.text.join(out, ", ")}]"
+}
+
+/// Answers one JSON-RPC message, or gives an empty string when none is due.
+fn mcp_answer(line: str, data: str) -> str needs { std.sys.Process } {
+    let v = std.json.Value.parse(line) ?? std.json.Value.Null
+    let id = if v.get_view("id") is .Some(x) { x.encode() } else { "" }
+    let method = if v.get_view("method") is .Some(m) { m.as_str() ?? "" } else { "" }
+    if v.is_null() || !v.is_object() { return "{\"jsonrpc\": \"2.0\", \"id\": null, \"error\": {\"code\": -32700, \"message\": \"not a JSON message\"}}" }
+    if id == "" { return "" }
+    let result = ""
+    if method == "initialize" {
+        let version = "2025-06-18"
+        if v.get_view("params") is .Some(p) { if p.get_view("protocolVersion") is .Some(w) { version = w.as_str() ?? version } }
+        result = "{\"protocolVersion\": ${std.json.encode(version)}, \"capabilities\": {\"tools\": {}}, \"serverInfo\": {\"name\": \"comic-studio\", \"version\": \"0.1.0\"}, \"instructions\": \"Start with info, then show. Things are named by id; printed numbers change when beats or pages move.\"}"
+    }
+    else if method == "ping" { result = "{}" }
+    else if method == "tools/list" { result = "{\"tools\": ${tools_json()}}" }
+    else if method == "tools/call" {
+        let name = ""
+        let args = "{}"
+        if v.get_view("params") is .Some(p) {
+            if p.get_view("name") is .Some(n) { name = n.as_str() ?? "" }
+            if p.get_view("arguments") is .Some(x) { args = x.encode() }
+        }
+        let text = failure("there is no tool called $name")
+        if commands().any({ c => c.name == name }) { text = call_cli(name, args, data) }
+        result = "{\"content\": [{\"type\": \"text\", \"text\": ${std.json.encode(text.trim())}}], \"isError\": ${if text.starts_with("{\"ok\": true") { "false" } else { "true" }}}"
+    }
+    if result == "" { return "{\"jsonrpc\": \"2.0\", \"id\": $id, \"error\": {\"code\": -32601, \"message\": \"unknown method\"}}" }
+    "{\"jsonrpc\": \"2.0\", \"id\": $id, \"result\": $result}"
+}
+
+/// Runs this same program for one command, with the arguments on its standard input.
+fn call_cli(name: str, args: str, data: str) -> str needs { std.sys.Process } {
+    let r = try call_child(name, args, data)
+    match r {
+        .Ok(s) => s
+        .Err(e) => failure("the command could not be started: ${e.kind.message()}")
+    }
+}
+
+fn call_child(name: str, args: str, data: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command(std.sys.Process.self_path()?)
+    for a in ["--data", data.clone(), name.clone(), "--json", "-"] { std.sys.arg(mut c, a) }
+    std.sys.timeout(mut c, 120_000_000_000)
+    let p = std.sys.spawn_stdin(c)?
+    let w = try p.write_all(std.bytes.of_str(args))
+    p.close_stdin()
+    let o = p.close()?
+    w?
+    o.stdout
+}
+
+fn serve_mcp(data: str) needs { std.sys.Process, std.sys.Stdio } fails { Refused } {
+    if data == "" { fail Refused { why: "no data folder: use comic --data FOLDER mcp, or choose one in the app" } }
+    let r = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: MAX_DOC })
+    loop {
+        let line = r.next_line() catch { _ => fail Refused { why: "standard input broke off" } }
+        let .Some(l) = line else { return }
+        if l.trim() == "" { continue }
+        let a = mcp_answer(l, data)
+        if a != "" { say(a) }
+    }
+}

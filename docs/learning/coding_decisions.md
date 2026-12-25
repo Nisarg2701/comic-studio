@@ -11,3 +11,15 @@ Options: beats nested inside sections; one flat ordered list. Flat, because movi
 
 ## Own line comparison instead of the `diff` package
 `diff` asks for `allow_ffi` and ten callbacks. Comparing two scripts needs about 30 lines.
+
+## One page renderer for preview, PNG and PDF
+Options: draw balloons with window primitives and again with PDF operators; one software renderer. One renderer, because three copies of balloon geometry would drift. A 1911 by 2560 page takes about 0.1 s.
+
+## Everything merges
+Every save compares three texts: what the edit started from, the edit, and the disk. Lists merge by `id`. Undo is the same merge the other way round, so undoing never removes an agent's work.
+
+## One command table
+Command line, help and MCP tools are generated from one text table, so they cannot disagree.
+
+## Two programs
+The command line does not link the window packages, so agents get a 3 MB program with no C code in it.

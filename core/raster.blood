@@ -1,0 +1,118 @@
+namespace comic
+
+/// An RGBA picture to draw on.
+pub struct Canvas { w: u64, h: u64, px: Vec<u8>, cover: Vec<f64> }
+
+pub fn Canvas.new(w: u64, h: u64, color: u32) -> Canvas {
+    let c = Canvas { w, h, px: Vec.filled(w * h * 4, 255), cover: Vec.filled(w + 2, 0.0) }
+    c.rect(0.0, 0.0, w.to_f64(), h.to_f64(), color)
+    c
+}
+
+fn whole(x: f64, max: u64) -> u64 { if x <= 0.0 { 0 } else if x >= max.to_f64() { max } else { x.to_u64() } }
+
+fn Canvas.blend(mut c: Canvas, at: u64, color: u32, a: f64) {
+    let k = (a * 256.0).to_u64()
+    if k == 0 { return }
+    let j = 256 - std.num.min(k, 256)
+    let i = 256 - j
+    c.px[at] = ((c.px[at].to_u64() * j + ((color >> 16) & 255).to_u64() * i) >> 8).to_u8()
+    c.px[at + 1] = ((c.px[at + 1].to_u64() * j + ((color >> 8) & 255).to_u64() * i) >> 8).to_u8()
+    c.px[at + 2] = ((c.px[at + 2].to_u64() * j + (color & 255).to_u64() * i) >> 8).to_u8()
+}
+
+/// Fills an upright box, to the nearest pixel.
+pub fn Canvas.rect(mut c: Canvas, x: f64, y: f64, w: f64, h: f64, color: u32) {
+    let x0 = whole(x + 0.5, c.w)
+    let x1 = whole(x + w + 0.5, c.w)
+    let y0 = whole(y + 0.5, c.h)
+    let y1 = whole(y + h + 0.5, c.h)
+    for r in y0..y1 { for q in x0..x1 { c.blend((r * c.w + q) * 4, color, 1.0) } }
+}
+
+/// Fills closed loops with the nonzero rule. Edges are smoothed: four lines per pixel, exact across.
+pub fn Canvas.fill(mut c: Canvas, loops: Vec<Vec<(f64, f64)>>, color: u32) {
+    let top: f64 = 1.0e9
+    let low: f64 = -1.0e9
+    let edges: Vec<(f64, f64, f64, f64, f64)> = []
+    for l in loops {
+        for i in 0..l.len() {
+            let a = l[i]
+            let b = l[(i + 1) % l.len()]
+            if a.1 == b.1 { continue }
+            let e: (f64, f64, f64, f64, f64) = if a.1 < b.1 { (a.0, a.1, b.0, b.1, 1.0) } else { (b.0, b.1, a.0, a.1, -1.0) }
+            edges.push(e)
+            top = std.f64.min(top, e.1)
+            low = std.f64.max(low, e.3)
+        }
+    }
+    if edges.len() == 0 { return }
+    edges.sort_by({ a, b => if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater } else { .Equal } })
+    let y0 = whole(top, c.h)
+    let y1 = whole(low + 1.0, c.h)
+    let live: Vec<u64> = []
+    let next: u64 = 0
+    let hits: Vec<(f64, f64)> = []
+    for y in y0..y1 {
+        while next < edges.len() && edges[next].1 < y.to_f64() + 1.0 { live.push(next); next += 1 }
+        let min_x = c.w
+        let max_x: u64 = 0
+        for s in 0..4u64 {
+            let sy = y.to_f64() + (s.to_f64() + 0.5) / 4.0
+            hits.clear()
+            for i in live {
+                let e = edges[i]
+                if e.1 <= sy && e.3 > sy { hits.push((e.0 + (sy - e.1) * (e.2 - e.0) / (e.3 - e.1), e.4)) }
+            }
+            if hits.len() < 2 { continue }
+            hits.sort_by({ a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } })
+            let wind: f64 = 0.0
+            for i in 0..hits.len() - 1 {
+                wind += hits[i].1
+                if wind == 0.0 { continue }
+                let a = std.f64.clamp(hits[i].0, 0.0, c.w.to_f64())
+                let b = std.f64.clamp(hits[i + 1].0, 0.0, c.w.to_f64())
+                if b <= a { continue }
+                let ia = a.to_u64()
+                let ib = b.to_u64()
+                min_x = std.num.min(min_x, ia)
+                max_x = std.num.max(max_x, ib)
+                if ia == ib { c.cover[ia] += (b - a) * 0.25; continue }
+                c.cover[ia] += (ia.to_f64() + 1.0 - a) * 0.25
+                for q in ia + 1..ib { c.cover[q] += 0.25 }
+                c.cover[ib] += (b - ib.to_f64()) * 0.25
+            }
+        }
+        if min_x <= max_x {
+            for q in min_x..std.num.min(max_x + 1, c.w) {
+                let a = c.cover[q]
+                if a > 0.0 { c.blend((y * c.w + q) * 4, color, std.f64.min(a, 1.0)) }
+            }
+            for q in min_x..max_x + 1 { c.cover[q] = 0.0 }
+        }
+        live.retain({ i => edges[i].3 > y.to_f64() + 1.0 })
+    }
+}
+
+pub fn ellipse(x: f64, y: f64, rx: f64, ry: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for i in 0..72u64 {
+        let a = i.to_f64() * 0.08726646259971647
+        out.push((x + rx * std.f64.cos(a), y + ry * std.f64.sin(a)))
+    }
+    out
+}
+
+/// A line with round ends.
+pub fn Canvas.stroke(mut c: Canvas, a: (f64, f64), b: (f64, f64), width: f64, color: u32) {
+    let dx = b.0 - a.0
+    let dy = b.1 - a.1
+    let len = std.f64.max(std.f64.hypot(dx, dy), 0.001)
+    let nx = 0.0 - dy / len * width / 2.0
+    let ny = dx / len * width / 2.0
+    c.fill([[(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)]], color)
+    if width > 2.0 {
+        c.fill([ellipse(a.0, a.1, width / 2.0, width / 2.0)], color)
+        c.fill([ellipse(b.0, b.1, width / 2.0, width / 2.0)], color)
+    }
+}

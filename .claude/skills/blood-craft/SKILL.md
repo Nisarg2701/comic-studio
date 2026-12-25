@@ -15,7 +15,31 @@ Only things checked on Blood 0.0.23, Windows 11. Longer notes are in `references
 
 ## Syntax slips
 - Variants on one line need commas: `enum Msg { Open, Save }`.
+- A capturing closure cannot be bound to a name; pass it straight to a call, or write a small function.
+- A float list needs its type: `let m: Vec<f64> = [1.0, 0.0]`; so does a tuple picked by `if`.
+- Build entries are symbols, not files: `main` in namespace `comic` is `comic.main`.
 - `ui.Color.from_rgb(0xRRGGBB, 1.0)`; `srgb` takes `u8, u8, u8, f32`.
+
+## Ownership in practice
+- `s[a..b]`, a trimmed slice and a `for` element all borrow. Write `.clone()` where the value is stored or returned. `split`, `trim` on an owned `str` and `replace` give owned text.
+- `Vec.insert` and `Vec.remove` can fail; handle it. `let .Some(x) = (try v.remove(i)).ok() else { .. }` is the short form, and `let _ = (try f()).ok()` is how to ignore a failure without a lint.
+- `[("k", s)]` moves `s`; pass `s.clone()` to use it again.
+- Non-`Copy` structs get `.clone()` by themselves; `@derive(Clone)` is refused.
+
+## Failures
+- `catch` must cover every error of the call; `_ => ?` passes the rest on.
+- Lock, do, release: `let l = hold()?; let r = try inner(); l.release(); r?`. A helper cannot catch the failures of a closure it is given.
+
+## JSON
+- `@derive(Eq, std.Json)`; a missing key takes the field's default and an unknown key is ignored. `@std.Json(omit_empty)` works on `Option`, not on `bool`.
+- `std.json.Value` compares with `==`, and `Object { keys, values }` can be matched to walk it.
+
+## Tests
+- `provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.Random.Live, std.sys.SystemEnv, std.sys.SystemProcess }` runs real file code in memory, including locks. `std.sys.Host` already holds `Fs`, so the two cannot be combined.
+- `blood-lint.json`: `{"allow": ["rule_name"]}`.
+
+## Pictures and text without a window
+`image` decodes JPG and PNG, resamples and encodes. There is no text drawing outside a window: `core/ttf.blood` reads TrueType outlines and `core/raster.blood` fills them, in about 250 lines.
 
 ## Window loop with host work
 Dialogs, clipboard, uploads and saves must run between turns. Handlers push a job; the loop does it:

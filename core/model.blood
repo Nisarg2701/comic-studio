@@ -260,7 +260,7 @@ pub fn slug(s: str) -> str {
         if std.text.is_ascii_alnum(c) {
             if dash && out != "" { out.push("-") }
             dash = false
-            out.push_byte(c)
+            out.push_byte(c & 127)
         } else if c != '\'' { dash = true }
         if out.len() >= 48 { break }
     }

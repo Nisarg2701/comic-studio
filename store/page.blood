@@ -1,0 +1,218 @@
+namespace comic
+
+// Draws a finished page: art, borders, balloons, captions and sounds. The window's preview and the PNG and
+// PDF exports all use this one renderer.
+
+pub struct Fonts { talk: Ttf, caption: Ttf, sound: Ttf }
+
+pub fn Fonts.of(f: Fonts, face: Face) -> view Ttf from { f } {
+    match face { .Talk => f.talk, .Caption => f.caption, .Sound => f.sound }
+}
+
+fn font_file(path: str) -> Option<Ttf> needs { std.sys.Fs } {
+    let .Some(b) = (try std.sys.Fs.read(path)).ok() else { return .None }
+    Ttf.open(move b)
+}
+
+/// The lettering font ships beside the app. Sounds and captions use Windows fonts when they are there.
+pub fn load_fonts(dir: str, windows: str) -> Fonts needs { std.sys.Fs } fails { Refused } {
+    let .Some(talk) = font_file("$dir/ComicNeue-Bold.ttf") else { fail Refused { why: "the lettering font is missing: $dir/ComicNeue-Bold.ttf" } }
+    let caption = font_file("$windows/ARIALNB.TTF") ?? talk.clone()
+    let sound = font_file("$windows/impact.ttf") ?? talk.clone()
+    Fonts { talk, caption, sound }
+}
+
+/// Decodes a JPG or PNG with a limit on its size, then shrinks it so its long side is at most `max`.
+pub fn open_picture(bytes: [u8], max: u32) -> image.Image fails { Refused } {
+    let caps = image.Caps { max_pixels: 64_000_000 }
+    let p = image.decode(bytes, caps) catch { _ => fail Refused { why: "the picture could not be read" } }
+    let long = std.num.max(p.w, p.h)
+    if long <= max || max == 0 { return p }
+    let w = std.num.max(p.w.to_u64() * max.to_u64() / long.to_u64(), 1).to_u32()
+    let h = std.num.max(p.h.to_u64() * max.to_u64() / long.to_u64(), 1).to_u32()
+    image.resample(p, w, h, .Box) catch { _ => fail Refused { why: "the picture could not be resized" } }
+}
+
+/// Puts the part of `p` that shows in box `r` on the page.
+fn Canvas.picture(mut c: Canvas, p: image.Image, r: Cell, zoom: u64, pan_x: i64, pan_y: i64) {
+    if p.w == 0 || p.h == 0 || r.w < 1.0 || r.h < 1.0 { return }
+    let at = cover(r, p.w.to_f64(), p.h.to_f64(), zoom, pan_x, pan_y)
+    let k = at.w / p.w.to_f64()
+    let sx = whole((r.x - at.x) / k, p.w.to_u64() - 1)
+    let sy = whole((r.y - at.y) / k, p.h.to_u64() - 1)
+    let sw = std.num.clamp(whole(r.w / k + 0.5, p.w.to_u64()), 1, p.w.to_u64() - sx)
+    let sh = std.num.clamp(whole(r.h / k + 0.5, p.h.to_u64()), 1, p.h.to_u64() - sy)
+    let cut: Vec<u8> = Vec.with_capacity(sw * sh * 4)
+    let pw = p.w.to_u64()
+    for y in sy..sy + sh { for i in (y * pw + sx) * 4..(y * pw + sx + sw) * 4 { cut.push(p.pixels[i]) } }
+    let x0 = whole(r.x + 0.5, c.w)
+    let y0 = whole(r.y + 0.5, c.h)
+    let w = whole(r.x + r.w + 0.5, c.w) - x0
+    let h = whole(r.y + r.h + 0.5, c.h) - y0
+    if w == 0 || h == 0 { return }
+    let part = image.Image { w: sw.to_u32(), h: sh.to_u32(), pixels: move cut }
+    let .Some(q) = (try image.resample(part, w.to_u32(), h.to_u32(), if k < 1.0 { .Box } else { .Bilinear })).ok() else { return }
+    for y in 0..h {
+        let from = y * w * 4
+        let to = ((y0 + y) * c.w + x0) * 4
+        for i in 0..w * 4 { c.px[to + i] = q.pixels[from + i] }
+    }
+    // Pictures with see-through parts are shown on white paper.
+    for y in 0..h { for x in 0..w {
+        let a = c.px[((y0 + y) * c.w + x0 + x) * 4 + 3].to_u64()
+        if a == 255 { continue }
+        let i = ((y0 + y) * c.w + x0 + x) * 4
+        for j in 0..3u64 { c.px[i + j] = ((c.px[i + j].to_u64() * a + 255 * (255 - a)) / 255).to_u8() }
+        c.px[i + 3] = 255
+    } }
+}
+
+fn Canvas.text(mut c: Canvas, f: Ttf, s: str, x: f64, y: f64, size: f64, color: u32) {
+    // Centred on x, and on y by the height of its capitals.
+    c.fill(f.shapes(s, x - f.width(s) * size / 2.0, y + size * 0.35, size), color)
+}
+
+fn frame(mut c: Canvas, r: Cell, b: f64, color: u32) {
+    c.rect(r.x, r.y, r.w, b, color)
+    c.rect(r.x, r.y + r.h - b, r.w, b, color)
+    c.rect(r.x, r.y, b, r.h, color)
+    c.rect(r.x + r.w - b, r.y, b, r.h, color)
+}
+
+fn turned(l: Vec<Vec<(f64, f64)>>, x: f64, y: f64, a: f64, dx: f64, dy: f64) -> Vec<Vec<(f64, f64)>> {
+    let s = std.f64.sin(a)
+    let k = std.f64.cos(a)
+    let out: Vec<Vec<(f64, f64)>> = []
+    for o in l {
+        let n: Vec<(f64, f64)> = []
+        for p in o { n.push((x + (p.0 - x) * k - (p.1 - y) * s + dx, y + (p.0 - x) * s + (p.1 - y) * k + dy)) }
+        out.push(move n)
+    }
+    out
+}
+
+/// Text with a thick dark edge: the outline drawn around a small circle, then the letters on top.
+fn Canvas.edged(mut c: Canvas, l: Vec<Vec<(f64, f64)>>, x: f64, y: f64, angle: f64, edge: f64) {
+    for i in 0..16u64 {
+        let a = i.to_f64() * 0.39269908169872414
+        c.fill(turned(l, x, y, angle, edge * std.f64.cos(a), edge * std.f64.sin(a)), 0x1D1205)
+    }
+    c.fill(turned(l, x, y, angle, 0.0, 0.0), 0xF4C65A)
+}
+
+/// Draws the lines of one panel at scale `k`.
+fn Canvas.lettering(mut c: Canvas, ls: Vec<Letter>, fonts: Fonts, k: f64) {
+    for l in ls {
+        match l.kind {
+            .Balloon => {}
+            .Box => {
+                let r = Cell { x: (l.x - l.rx) * k, y: (l.y - l.ry) * k, w: l.rx * 2.0 * k, h: l.ry * 2.0 * k }
+                if l.glow {
+                    for i in 0..8u64 {
+                        let g = (8 - i).to_f64() * 2.4 * k
+                        let shade = 0x20 + i.to_u32() * 0x14
+                        c.rect(r.x - g, r.y - g, r.w + g * 2.0, r.h + g * 2.0, ((shade * 242 / 255) << 16) | ((shade * 193 / 255) << 8) | (shade * 78 / 255))
+                    }
+                }
+                c.rect(r.x, r.y, r.w, r.h, if l.glow { 0x000000 } else { 0x0B0D12 })
+                frame(mut c, r, 4.0 * k, if l.glow { 0xF2C14E } else { 0xCFE3FF })
+                for j in 0..l.rows.len() { c.text(fonts.caption, l.rows[j], l.x * k, (l.y - l.ry + 17.0 + l.lead * (j.to_f64() + 0.5)) * k, l.size * k, 0xFFFFFF) }
+            }
+            .Sound => {
+                let s = l.size * k
+                c.edged(fonts.sound.shapes(l.rows[0], l.x * k - fonts.sound.width(l.rows[0]) * s / 2.0, l.y * k + s * 0.36, s), l.x * k, l.y * k, -0.07, 7.0 * k)
+            }
+            .Hum => {
+                // Small spaced letters along an arc, like a hum round the rim of a bowl.
+                let s = l.size * k
+                let r = 420.0 * k
+                let at = 0.0 - (l.rx - 10.0) * k
+                for ch in l.rows[0].chars() {
+                    let one = std.text.from_scalar(ch)
+                    let w = fonts.sound.width(one) * s
+                    let a = (at + w / 2.0) / r
+                    let x = l.x * k + r * std.f64.sin(a)
+                    let y = l.y * k - r + r * std.f64.cos(a)
+                    c.edged(fonts.sound.shapes(one, x - w / 2.0, y + s * 0.36, s), x, y, 0.0 - a, 3.0 * k)
+                    at += w + s * 0.14
+                }
+            }
+        }
+    }
+    // All the ink first, then all the paper, so balloons that touch share one outline.
+    for pass in 0..2u64 {
+        let color: u32 = if pass == 0 { 0x000000 } else { 0xFFFFFF }
+        let edge: f64 = if pass == 0 { 4.5 } else { 0.0 }
+        for l in ls {
+            if !(l.kind is .Balloon) { continue }
+            if l.joins is .Some(j) {
+                let neck = std.f64.min(20.0, 0.3 * std.f64.min(l.ry, ls[j].ry)) + edge * 2.0
+                c.stroke((l.x * k, l.y * k), (ls[j].x * k, ls[j].y * k), neck * k, color)
+            }
+            c.fill([ellipse(l.x * k, l.y * k, (l.rx + edge) * k, (l.ry + edge) * k)], color)
+            if l.tip is .Some(tip) {
+                let t: Vec<(f64, f64)> = []
+                for q in tail(l, tip) { t.push((q.0 * k, q.1 * k)) }
+                if pass == 0 { for i in 0..3u64 { c.stroke(t[i], t[(i + 1) % 3], 9.0 * k, color) } } else { c.fill([move t], color) }
+            }
+        }
+    }
+    for l in ls {
+        if !(l.kind is .Balloon) { continue }
+        for j in 0..l.rows.len() { c.text(fonts.talk, l.rows[j], l.x * k, (l.y + l.lead * (j.to_f64() + 0.5 - l.rows.len().to_f64() / 2.0)) * k, l.size * k, 0x111111) }
+    }
+}
+
+fn mark(t: Stroke, i: u64, r: Cell) -> (f64, f64) { (r.x + t.points[i * 2].to_f64() / 1000.0 * r.w, r.y + t.points[i * 2 + 1].to_f64() / 1000.0 * r.h) }
+
+/// Draws page `i`, `width` pixels wide. `pictures` holds the decoded art by media name. With `guide`, empty
+/// panels show their number and shot, as in the window.
+pub fn draw_page(s: Script, i: u64, fonts: Fonts, pictures: Map<str, image.Image>, width: u64, words: bool, guide: bool) -> Canvas {
+    let k = width.to_f64() / PAGE_W
+    let page = s.pages[i].clone()
+    let c = Canvas.new(width, (PAGE_H * k + 0.5).to_u64(), hex_color(page.gutter) ?? 0xFFFFFF)
+    let on = s.panels_of(page.id)
+    let boxes = page_boxes(page, on.len())
+    for n in 0..on.len() {
+        let q = s.panels[on[n]].clone()
+        let b = boxes[n]
+        let r = Cell { x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k }
+        c.rect(r.x, r.y, r.w, r.h, if guide { 0xEBE8DF } else { 0xFFFFFF })
+        if pictures.get_view(q.image) is .Some(p) { c.picture(p, r, q.zoom, q.pan_x, q.pan_y) }
+        else if guide && q.sketch.len() == 0 {
+            let size = std.f64.min(150.0 * k, r.h * 0.3)
+            c.text(fonts.sound, "${n + 1}", r.x + r.w / 2.0, r.y + r.h / 2.0, size, 0xCFC8B8)
+        }
+        for t in q.sketch {
+            let m = t.points.len() / 2
+            for j in 1..std.num.max(m, 1) {
+                c.stroke(mark(t, j - 1, r), mark(t, j, r), 6.0 * k, 0x4A4F5C)
+            }
+        }
+        frame(mut c, r, std.f64.max(BORDER * k, 1.0), 0x000000)
+    }
+    if words {
+        for n in 0..on.len() {
+            c.lettering(letters(s.panels[on[n]].lines, boxes[n], { t: str, f: Face => fonts.of(f).width(t) }), fonts, k)
+        }
+    }
+    c
+}
+
+/// Every picture a page needs, decoded. A picture that cannot be read is left out.
+pub fn page_pictures(root: str, s: Script, i: u64, max: u32) -> Map<str, image.Image> needs { std.sys.Fs } {
+    let out: Map<str, image.Image> = Map.new()
+    for q in s.panels_of(s.pages[i].id) {
+        let name = s.panels[q].image.clone()
+        if name == "" || out.contains(name) { continue }
+        let path = media_path(root, name) ?? ""
+        let .Some(b) = (try std.sys.Fs.read_regular_bounded(path, MAX_MEDIA)).ok() else { continue }
+        if (try open_picture(b.view_of(), max)).ok() is .Some(p) { out.insert(move name, move p) }
+    }
+    out
+}
+
+pub fn page_image(root: str, s: Script, i: u64, fonts: Fonts) -> image.Image needs { std.sys.Fs } {
+    let c = draw_page(s, i, fonts, page_pictures(root, s, i, 0), PAGE_W.to_u64(), true, false)
+    image.Image { w: c.w.to_u32(), h: c.h.to_u32(), pixels: std.mem.take(mut c.px) }
+}

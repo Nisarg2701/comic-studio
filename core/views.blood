@@ -1,0 +1,171 @@
+namespace comic
+
+// What an agent reads. The window's Agent view and the `show` command use these same functions.
+
+fn put_field(mut out: str, name: str, value: str) { if value != "" { out.push("$name: ${value.replace("\n", "\n  ")}\n") } }
+
+pub fn view_beat(s: Story, i: u64, number: str, cast: Vec<Character>) -> str {
+    let b = s.beats[i].clone()
+    let out = beat_md(b, number, true)
+    put_field(mut out, "notes", b.notes)
+    let here: Vec<str> = []
+    for c in cast { if appears(c, b.characters, b.lines, b.action) { here.push(c.id.clone()) } }
+    put_field(mut out, "present", std.text.join(here, ", "))
+    out
+}
+
+/// A story with ids. `only` limits it to one section or beat (id or number); empty shows everything.
+pub fn view_story(s: Story, cast: Vec<Character>, only: str) -> str {
+    let numbers = s.numbers()
+    if only != "" && s.section_index(only) is .None {
+        let .Some(i) = (try s.find(only)).ok() else { return "Nothing here is called $only.\n" }
+        return view_beat(s, i, numbers[i], cast)
+    }
+    let out = "story: ${s.id}\nname: ${s.name}\n"
+    put_field(mut out, "title", s.title)
+    put_field(mut out, "status", s.status)
+    out.push("beats: ${s.beats.len()}\n")
+    put_field(mut out, "intro", s.intro)
+    let at: u64 = 0
+    for sec in s.sections {
+        let shown = only == "" || only == sec.id
+        if shown { out.push("\n${if sec.level == 2 { "##" } else { "###" }} [${sec.id}] ${sec.title.replace("\n", " / ")}\n") }
+        while at < s.beats.len() && s.beats[at].section == sec.id {
+            if shown { out.push("\n"); out.push(view_beat(s, at, numbers[at], cast)) }
+            at += 1
+        }
+    }
+    out
+}
+
+fn view_place(p: Place) -> str {
+    let out = "{at ${p.x},${p.y} size ${p.size}"
+    if p.tail == "none" { out.push(" no tail") }
+    if p.tail == "point" { out.push(" tail to ${p.tip_x},${p.tip_y}") }
+    if p.chain { out.push(" chained") }
+    out.push("}")
+    out
+}
+
+pub fn view_panel(s: Script, i: u64, label: str, numbers: Map<str, str>) -> str {
+    let q = s.panels[i].clone()
+    let out = "Panel $label [${q.id}]\n"
+    put_field(mut out, "shot", q.shot)
+    let bs: Vec<str> = []
+    for b in q.beats { bs.push(if numbers.lookup(b) is .Some(n) { "$n [$b]" } else { b.clone() }) }
+    put_field(mut out, "beats", std.text.join(bs, ", "))
+    put_field(mut out, "text", q.text)
+    put_field(mut out, "ref", q.reference)
+    put_field(mut out, "extra", q.extra)
+    if q.image != "" { out.push("image: ${q.image} zoom ${q.zoom} pan ${q.pan_x},${q.pan_y}\n") }
+    if q.sketch.len() > 0 { out.push("sketch: ${q.sketch.len()} strokes\n") }
+    for k in 0..q.lines.len() {
+        out.push("${k + 1}) ${show_line(q.lines[k])}")
+        if q.lines[k].place is .Some(p) { out.push(" ${view_place(p)}") }
+        if !is_sound(q.lines[k]) && !is_note(q.lines[k]) && count_words(q.lines[k].text) > BALLOON_WORDS { out.push(" (crowded: ${count_words(q.lines[k].text)} words)") }
+        out.push("\n")
+    }
+    out.push(view_remarks(s, q.id))
+    out
+}
+
+fn view_remarks(s: Script, on: str) -> str {
+    let out = ""
+    for r in s.remarks {
+        if r.on != on { continue }
+        out.push("remark [${r.id}] ${if r.done { "done" } else { "open" }}: ${r.text}\n")
+        if r.reply != "" { out.push("  reply: ${r.reply}\n") }
+    }
+    out
+}
+
+/// A script with ids, layouts and balloon places. `only` is a page or panel (id, `3` or `3.2`), or empty for all.
+pub fn view_script(s: Script, numbers: Map<str, str>, only: str) -> str {
+    let page: Option<u64> = .None
+    if only != "" {
+        if (try s.find_page(only)).ok() is .Some(p) { page = .Some(p) }
+        else if (try s.find_panel(only)).ok() is .Some(i) {
+            let p = s.page_index(s.panels[i].page) ?? 0
+            let k = s.panels_of(s.pages[p].id).find_index({ x => x == i }) ?? 0
+            return view_panel(s, i, "${p + 1}.${k + 1}", numbers)
+        }
+        else { return "Nothing here is called $only.\n" }
+    }
+    let out = "script: ${s.story}/${s.id}\nname: ${s.name}\n"
+    put_field(mut out, "title", s.title)
+    out.push("pages: ${s.pages.len()}\npanels: ${s.panels.len()}\n")
+    for i in 0..s.pages.len() {
+        if page is .Some(p) { if p != i { continue } }
+        let p = s.pages[i].clone()
+        let on = s.panels_of(p.id)
+        let words: u64 = 0
+        for q in on { words += lines_words(s.panels[q].lines) }
+        out.push("\n# PAGE ${i + 1} [${p.id}]\n")
+        put_field(mut out, "title", p.title)
+        put_field(mut out, "layout", p.layout)
+        let d = default_grid(on.len())
+        put_field(mut out, "grid", if p.grid == "" { if d.0 == "" { "" } else { "${d.0} | rh ${d.1} (automatic)" } } else if p.rh == "" { p.grid.clone() } else { "${p.grid} | rh ${p.rh}" })
+        put_field(mut out, "book", p.book)
+        put_field(mut out, "lead", p.lead)
+        put_field(mut out, "extra", p.extra)
+        if p.spread { out.push("spread: starts a double page\n") }
+        if p.gutter != "#ffffff" { put_field(mut out, "gutter", p.gutter) }
+        out.push("words: $words\n")
+        out.push(view_remarks(s, p.id))
+        for k in 0..on.len() { out.push("\n"); out.push(view_panel(s, on[k], "${i + 1}.${k + 1}", numbers)) }
+    }
+    out
+}
+
+pub fn view_character(c: Character) -> str {
+    let out = "character: ${c.id}\nname: ${c.name}\n"
+    put_field(mut out, "title", c.title)
+    put_field(mut out, "aliases", std.text.join(c.aliases, ", "))
+    put_field(mut out, "intro", c.intro)
+    for i in 0..c.photos.len() { out.push("photo ${i + 1}: media/${c.photos[i].file}${if c.photos[i].caption == "" { "" } else { " (${c.photos[i].caption})" }}\n") }
+    for n in c.sections { out.push("\n## [${n.id}] ${n.title}\n${n.text}\n") }
+    out
+}
+
+/// Where a character appears in a story and its script.
+pub fn view_appearances(s: Story, scripts: Vec<Script>, c: Character) -> str {
+    let out = ""
+    let ns = s.numbers()
+    let bs: Vec<str> = []
+    for i in beats_with(s, c) { bs.push(ns[i].clone()) }
+    if bs.len() > 0 { out.push("in ${s.id}, beats: ${std.text.join(bs, ", ")}\n") }
+    for sc in scripts {
+        let ps: Vec<str> = []
+        for i in panels_with(sc, c) { ps.push(panel_label(sc, i)) }
+        if ps.len() > 0 { out.push("in ${s.id}/${sc.id}, panels: ${std.text.join(ps, ", ")}\n") }
+    }
+    out
+}
+
+/// `page.panel`, counted from 1.
+pub fn panel_label(s: Script, i: u64) -> str {
+    let p = s.page_index(s.panels[i].page) ?? 0
+    let k = s.panels_of(s.panels[i].page).find_index({ x => x == i }) ?? 0
+    "${p + 1}.${k + 1}"
+}
+
+pub fn view_diff(d: Vec<DiffLine>) -> str {
+    let out = ""
+    let same: u64 = 0
+    for l in d {
+        if l.change is .Same { same += 1; continue }
+        if same > 0 { out.push("  ... $same lines the same\n"); same = 0 }
+        out.push(if l.change is .Added { "+ " } else { "- " })
+        out.push("${l.text}\n")
+    }
+    if same > 0 { out.push("  ... $same lines the same\n") }
+    out
+}
+
+/// Beat ids with their printed numbers.
+pub fn number_map(s: Story) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    let ns = s.numbers()
+    for i in 0..ns.len() { m.insert(s.beats[i].id.clone(), ns[i].clone()) }
+    m
+}

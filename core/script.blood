@@ -71,7 +71,7 @@ pub fn Script.add_page(mut s: Script, mut ids: Ids, after: Option<u64>) -> str {
 /// Removes a page and its panels.
 pub fn Script.drop_page(mut s: Script, i: u64) {
     let id = s.pages[i].id.clone()
-    s.pages.remove(i) catch { _ => return }
+    let _ = (try s.pages.remove(i)).ok()
     s.panels.retain({ q => q.page != id })
 }
 

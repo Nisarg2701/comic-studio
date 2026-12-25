@@ -1,0 +1,44 @@
+namespace comic
+
+test "characters are found by speech, mention and by hand" {
+    let c = Character { id: "mira", name: "Mira", aliases: ["The Conductor"] }
+    assert appears(c, [], [Line { who: "MIRA", text: "Hi" }], "")
+    assert appears(c, [], [], "Rain on mira's coat.")
+    assert appears(c, [], [], "the conductor waves")
+    assert appears(c, ["mira"], [], "")
+    assert !appears(c, [], [], "Miracles happen")
+}
+
+test "a sheet goes through Markdown" {
+    let c = character_from_md("# Mira: driver\n\n**Status:** draft\n\n## 1. Role\n\nDrives.\n\nFast.\n\n## 2. Look\n\nCoat.\n", "mira", "Mira")
+    assert c.sections.len() == 2
+    assert c.sections[0].text == "Drives.\n\nFast."
+    assert character_to_md(c) == "# Mira: driver\n\n**Status:** draft\n\n## 1. Role\n\nDrives.\n\nFast.\n\n## 2. Look\n\nCoat.\n"
+}
+
+test "views name every thing by id" {
+    let (st, sc) = sample_script()
+    let v = view_story(st, [], "")
+    for b in st.beats { assert v.contains("[${b.id}]") }
+    assert view_story(st, [], "240").starts_with("240. [")
+    let w = view_script(sc, number_map(st), "")
+    for q in sc.panels { assert w.contains("[${q.id}]") }
+    assert view_script(sc, number_map(st), "1.2").starts_with("Panel 1.2")
+}
+
+test "checks find what would trip a tool" {
+    let (st, sc) = sample_script()
+    let m: Vec<str> = []
+    for i in check_script(sc, st, m) { assert i.level != "error" }
+    sc.pages[0].grid = "a"
+    sc.panels[0].beats.push("b-gone")
+    sc.panels[0].image = "0123456789abcdef.jpg"
+    sc.panels[0].lines = [Line { who: "MIRA", text: "Wait -- no" }]
+    assert check_script(sc, st, m).len() >= 4
+    assert has_dash("Wait \u{2014} no")
+    assert !has_dash("a well-known tram")
+    st.beats[0].section = "s-gone"
+    assert check_story(st, [])[0].level == "error"
+    assert hex_color("#ff8000") == .Some(0xFF8000)
+    assert hex_color("red") is .None
+}
