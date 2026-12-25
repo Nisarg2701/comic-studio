@@ -1,0 +1,288 @@
+namespace comic
+
+/// Where a line sits on the finished page. x, y and the tail tip are thousandths of the panel, `size` is
+/// percent, `tail` is `auto`, `none` or `point`, and `chain` joins the balloon to the one before it.
+@derive(Eq, std.Json)
+pub struct Place { x: i64, y: i64, size: u64 = 100, tail: str = "auto", tip_x: i64 = 0, tip_y: i64 = 0, chain: bool = false }
+
+/// One lettered line: a balloon, caption, sound or card. `who` is empty for a plain continuation line.
+@derive(Eq, std.Json)
+pub struct Line { who: str = "", mod: str = "", text: str = "", @std.Json(omit_empty) place: Option<Place> = .None }
+
+/// One story beat: a single instant. `section` names the act or part it belongs to.
+@derive(Eq, std.Json)
+pub struct Beat {
+    id: str
+    section: str
+    action: str = ""
+    lines: Vec<Line> = []
+    silent: bool = false
+    notes: str = ""
+    characters: Vec<str> = []
+}
+
+/// An act (level 2) or part (level 3). Beats count on from the section before with the same `prefix`,
+/// unless `start` is set.
+@derive(Eq, std.Json)
+pub struct Section { id: str, level: u64 = 3, title: str = "", prefix: str = "", start: u64 = 0 }
+
+/// A storyboard document: ordered sections and one flat, ordered list of beats.
+@derive(Eq, std.Json)
+pub struct Story {
+    format: u64 = 1
+    id: str
+    name: str = ""
+    title: str = ""
+    status: str = "draft"
+    intro: str = ""
+    sections: Vec<Section> = []
+    beats: Vec<Beat> = []
+}
+
+/// A comic page. `grid` is rows of panel letters, `a a b / c d d`; `rh` is the relative row heights.
+/// `spread` joins it with the page after it.
+@derive(Eq, std.Json)
+pub struct Page {
+    id: str
+    title: str = ""
+    layout: str = ""
+    grid: str = ""
+    rh: str = ""
+    book: str = ""
+    lead: str = ""
+    extra: str = ""
+    spread: bool = false
+    gutter: str = "#ffffff"
+}
+
+/// A rough pencil stroke inside a panel: x, y pairs in thousandths of the panel's width and height.
+@derive(Eq, std.Json)
+pub struct Stroke { points: Vec<u64> = [] }
+
+/// A panel. `beats` holds beat ids (a number that matches no beat is kept as typed), `image` a file in media.
+/// The picture fills the panel; `zoom` is percent, `pan_x` and `pan_y` run from -1000 to 1000.
+@derive(Eq, std.Json)
+pub struct Panel {
+    id: str
+    page: str
+    shot: str = ""
+    beats: Vec<str> = []
+    text: str = ""
+    reference: str = ""
+    extra: str = ""
+    image: str = ""
+    zoom: u64 = 100
+    pan_x: i64 = 0
+    pan_y: i64 = 0
+    sketch: Vec<Stroke> = []
+    lines: Vec<Line> = []
+}
+
+/// A remark on a page or panel (`on` is its id), with room for an answer. Never lettered.
+@derive(Eq, std.Json)
+pub struct Remark { id: str, on: str, text: str = "", reply: str = "", done: bool = false }
+
+/// A script made from a story: ordered pages and one flat, ordered list of panels.
+/// `front` and `back` keep the lines before the first page and after the last one.
+@derive(Eq, std.Json)
+pub struct Script {
+    format: u64 = 1
+    id: str
+    story: str
+    name: str = ""
+    title: str = ""
+    front: Vec<str> = []
+    back: Vec<str> = []
+    pages: Vec<Page> = []
+    panels: Vec<Panel> = []
+    remarks: Vec<Remark> = []
+}
+
+/// A saved, unchangeable version of a script.
+@derive(Eq, std.Json)
+pub struct Version { number: u64, name: str = "", created: str = "", script: Script }
+
+@derive(Eq, std.Json)
+pub struct Note { id: str, title: str = "", text: str = "" }
+
+@derive(Eq, std.Json)
+pub struct Photo { file: str, caption: str = "" }
+
+/// A character sheet: free sections of text and reference photos (files in media).
+@derive(Eq, std.Json)
+pub struct Character {
+    format: u64 = 1
+    id: str
+    name: str = ""
+    title: str = ""
+    aliases: Vec<str> = []
+    intro: str = ""
+    sections: Vec<Note> = []
+    photos: Vec<Photo> = []
+}
+
+pub const BALLOON_WORDS: u64 = 25
+pub const PANEL_WORDS: u64 = 50
+pub const PAGE_WORDS: u64 = 210
+
+pub struct NoSuch { what: str }
+pub struct Refused { why: str }
+
+/// Hands out ids that never repeat in practice, so people and agents can add things at the same time.
+pub struct Ids { state: u64 }
+
+@overflow(wrap)
+pub fn Ids.next(mut g: Ids, kind: str) -> str {
+    g.state += 0x9E3779B97F4A7C15
+    let z = g.state
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+    z = z ^ (z >> 31)
+    let abc = "23456789abcdefghjkmnpqrstuvwxyz"
+    let out = "$kind-"
+    for _ in 0..8u64 {
+        let i = z % 31
+        let c: view str = abc[i..i + 1]
+        out.push(c)
+        z = z / 31
+    }
+    out
+}
+
+/// A seed that depends only on the text, so importing the same file twice gives the same ids.
+@overflow(wrap)
+pub fn Ids.of(text: str) -> Ids {
+    let h: u64 = 14695981039346656037
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 1099511628211 }
+    Ids { state: h }
+}
+
+/// Words a reader has to read: runs between spaces that hold a letter or digit.
+pub fn count_words(s: str) -> u64 {
+    let n: u64 = 0
+    let inside = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if std.text.is_ascii_space(c) { inside = false }
+        else if !inside && (std.text.is_ascii_alnum(c) || c >= 128) { inside = true; n += 1 }
+    }
+    n
+}
+
+pub fn is_sound(l: Line) -> bool { l.who == "SFX" }
+pub fn is_caption(l: Line) -> bool { l.who.starts_with("CAPTION") || l.who == "CARD" }
+/// A note in a script: for the artist, never lettered.
+pub fn is_note(l: Line) -> bool { l.who == "NOTE" }
+pub fn is_speech(l: Line) -> bool { !is_sound(l) && !is_caption(l) && !is_note(l) && l.who != "" }
+
+pub fn lines_words(lines: Vec<Line>) -> u64 {
+    let n: u64 = 0
+    for l in lines { if !is_sound(l) && !is_note(l) { n += count_words(l.text) } }
+    n
+}
+
+/// `NAME`, `NAME (mod)`: capitals, digits, spaces and a little punctuation, starting with a capital.
+priv fn name_end(s: str) -> Option<(u64, u64, u64)> {
+    let n = s.len()
+    if n == 0 || !std.text.is_ascii_upper(s.byte(0)) { return .None }
+    let i: u64 = 0
+    while i < n {
+        let c = s.byte(i)
+        if !(std.text.is_ascii_upper(c) || std.text.is_ascii_digit(c) || c == ' ' || c == '\'' || c == '.' || c == '&' || c == '-' || c == '#') { break }
+        i += 1
+    }
+    let name = i
+    while name > 0 && s.byte(name - 1) == ' ' { name -= 1 }
+    if i < n && s.byte(i) == ':' { return .Some((name, name, i)) }
+    if i < n && s.byte(i) == '(' {
+        let j = i
+        while j < n && s.byte(j) != ')' { j += 1 }
+        if j + 1 < n && s.byte(j + 1) == ':' { return .Some((name, j, j + 1)) }
+    }
+    .None
+}
+
+/// Reads `NAME (mod): text`. Anything else is a plain line with no speaker.
+pub fn parse_line(s: str) -> Line {
+    if name_end(s) is .Some((name, modend, colon)) {
+        let who: view str = s[0..name]
+        let rest: view str = s[colon + 1..]
+        let text: view str = if rest.starts_with(" ") { rest[1..] } else { rest }
+        let mod = ""
+        if modend > name { let raw: str = s[name..modend].clone(); mod = raw.trim_matches(" (") }
+        return Line { who: who.to_owned(), mod, text: text.to_owned() }
+    }
+    Line { text: s.clone() }
+}
+
+pub fn show_line(l: Line) -> str {
+    if l.who == "" { return l.text.clone() }
+    let head = if l.mod == "" { l.who.clone() } else { "${l.who} (${l.mod})" }
+    if l.text == "" { "$head:" } else { "$head: ${l.text}" }
+}
+
+/// Dialogue as it is typed in an editor: one line each.
+pub fn show_lines(lines: Vec<Line>) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(show_line(lines[i]))
+    }
+    out
+}
+
+pub fn parse_lines(s: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for l in s.split("\n") { if l.trim() != "" { out.push(parse_line(l)) } }
+    out
+}
+
+/// Reads edited dialogue and keeps the place on the page of every line that is still recognisable.
+pub fn reline(old: Vec<Line>, s: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let fresh = parse_lines(s)
+    for i in 0..fresh.len() {
+        let l = fresh[i].clone()
+        let from = old.find_index({ x => x.who == l.who && x.text == l.text }) ?? i
+        let place: Option<Place> = .None
+        if from < old.len() && old[from].who == l.who { place = old[from].place.clone() }
+        out.push(Line { who: l.who.clone(), mod: l.mod.clone(), text: l.text.clone(), place: move place })
+    }
+    out
+}
+
+/// Lower case letters, digits and dashes: safe as a file name on every system.
+pub fn slug(s: str) -> str {
+    let out = ""
+    let dash = false
+    for i in 0..s.len() {
+        let c = std.text.ascii_lower(s.byte(i))
+        if std.text.is_ascii_alnum(c) {
+            if dash && out != "" { out.push("-") }
+            dash = false
+            out.push_byte(c)
+        } else if c != '\'' { dash = true }
+        if out.len() >= 48 { break }
+    }
+    if out == "" { "untitled" } else { out }
+}
+
+/// The only ids that may become part of a path.
+pub fn valid_id(s: str) -> bool {
+    if s.len() == 0 || s.len() > 64 || s.byte(0) == '-' { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '-') { return false }
+    }
+    // Windows treats these as devices whatever folder they are in.
+    if s == "con" || s == "prn" || s == "aux" || s == "nul" { return false }
+    if s.len() == 4 && (s.starts_with("com") || s.starts_with("lpt")) { return false }
+    true
+}
+
+/// Inserts at `i`, or at the end when `i` is past it.
+pub fn put<T>(mut v: Vec<T>, i: u64, move x: T) {
+    v.push(move x)
+    let at = v.len() - 1
+    while at > i { v.swap(at, at - 1); at -= 1 }
+}

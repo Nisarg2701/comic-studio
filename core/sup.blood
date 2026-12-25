@@ -1,0 +1,221 @@
+namespace comic
+
+// Superscript text: the layout the author's scripts use inside a .sup file.
+
+/// What each line of a .sup is, by its text, as Superscript itself decides it.
+@derive(Copy, Eq)
+pub enum SupKind { Front, Blank, Page, Panel, Section, Speech, Speaker, Plain }
+
+priv fn numbered(l: str, word: str) -> Option<u64> {
+    let up = std.text.upper(l.trim())
+    if !up.starts_with(word) { return .None }
+    let at = word.len()
+    if at < up.len() && up.byte(at) == 'S' { at += 1 }
+    while at < up.len() && up.byte(at) == ' ' { at += 1 }
+    let d = at
+    while at < up.len() && std.text.is_ascii_digit(up.byte(at)) { at += 1 }
+    if at == d || at - d > 6 { return .None }
+    let digits: view str = up[d..at]
+    let n = std.num.parse_u64(digits) ?? 0
+    let rest: str = up[at..].clone()
+    let tail = rest.trim_matches(" .-0123456789")
+    if tail == "" { .Some(n) } else { .None }
+}
+
+/// `NAME:` or `Name: (modifier)` with nothing after it: the name, and the modifier.
+priv fn speaker(l: str) -> Option<(str, str)> {
+    let s = l.trim()
+    if s == "" || l.starts_with(" ") { return .None }
+    if s.ends_with(":") {
+        let name: view str = s[0..s.len() - 1]
+        if name.contains(":") { return .None }
+        return .Some((name.trim(), ""))
+    }
+    if s.ends_with(")") && (s.find(":") ?? 0) > 0 {
+        let c = s.find(":") ?? 0
+        let after: view str = s[c + 1..]
+        let m = after.trim()
+        if m.starts_with("(") { return .Some((s[0..c].trim(), m[1..m.len() - 1].clone())) }
+    }
+    .None
+}
+
+pub fn sup_kind(l: str, front: bool) -> SupKind {
+    if front { return .Front }
+    if l.trim() == "" { return .Blank }
+    if numbered(l, "PAGE") is .Some(_) { return .Page }
+    if numbered(l, "PANEL") is .Some(_) { return .Panel }
+    if l.starts_with("# ") && l.len() > 2 { return .Section }
+    if l.starts_with("  ") || l.starts_with("\t") { return .Speech }
+    if speaker(l) is .Some(_) { return .Speaker }
+    .Plain
+}
+
+/// The script as Superscript text lines. Beat ids are written as their printed numbers.
+pub fn sup_lines(s: Script, numbers: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = [if s.title == "" { "Untitled" } else { s.title.clone() }]
+    for l in s.front { out.push(l.clone()) }
+    if s.front.len() == 0 { out.push("") }
+    for i in 0..s.pages.len() {
+        let p = s.pages[i].clone()
+        out.push("PAGE ${i + 1}")
+        if p.title != "" { out.push("Title: ${p.title}") }
+        if p.layout != "" { out.push("Layout: ${p.layout}") }
+        if p.grid != "" { out.push(if p.rh == "" { "Grid: ${p.grid}" } else { "Grid: ${p.grid} | rh ${p.rh}" }) }
+        if p.book != "" { out.push("Book: ${p.book}") }
+        if p.lead != "" { out.push("Lead: ${p.lead}") }
+        if p.extra != "" { out.push("Extra: ${p.extra}") }
+        out.push("")
+        let on = s.panels_of(p.id)
+        for k in 0..on.len() {
+            let q = s.panels[on[k]].clone()
+            out.push("Panel ${k + 1}")
+            if q.shot != "" { out.push("Shot: ${q.shot}") }
+            if q.beats.len() > 0 {
+                let ns: Vec<str> = []
+                for b in q.beats { ns.push(numbers.lookup(b) ?? b.clone()) }
+                out.push("Beats: ${std.text.join(ns, ", ")}")
+            }
+            for l in q.text.split("\n") { if l != "" { out.push(plain(l)) } }
+            if q.reference != "" { out.push("Ref: ${q.reference}") }
+            if q.extra != "" { out.push("Extra: ${q.extra}") }
+            for l in q.lines {
+                if is_note(l) { out.push("Note: ${l.text}"); continue }
+                if l.who == "" { out.push("  ${l.text}"); continue }
+                out.push("")
+                out.push(if l.mod == "" { "${l.who}:" } else { "${l.who}: (${l.mod})" })
+                if l.text != "" { out.push("  ${l.text}") }
+            }
+            out.push("")
+        }
+    }
+    for l in s.back { out.push(l.clone()) }
+    out
+}
+
+/// Keeps a description from reading as a heading or a speaker.
+priv fn plain(l: str) -> str {
+    match sup_kind(l, false) {
+        .Page => "($l)"
+        .Panel => "($l)"
+        .Section => "($l)"
+        .Speaker => "$l."
+        .Speech => l.trim()
+        _ => l.clone()
+    }
+}
+
+/// Reads Superscript text. `beats` turns printed beat numbers into beat ids.
+pub fn sup_parse(lines: Vec<str>, beats: Map<str, str>, mut ids: Ids, id: str, story: str, name: str) -> Script {
+    let s = Script { id: id.clone(), story: story.clone(), name: name.clone() }
+    let first = lines.find_index({ l => numbered(l, "PAGE") is .Some(_) }) ?? lines.len()
+    if lines.len() > 0 && first > 0 { s.title = lines[0].clone() }
+    for i in 1..first { s.front.push(lines[i].clone()) }
+    let talking = false
+    let panel = false
+    let i = first
+    while i < lines.len() {
+        let l = lines[i].clone()
+        i += 1
+        let k = sup_kind(l, false)
+        if k is .Section {
+            for j in i - 1..lines.len() { s.back.push(lines[j].clone()) }
+            break
+        }
+        if k is .Blank { continue }
+        if k is .Page { s.pages.push(Page { id: ids.next("p") }); talking = false; panel = false; continue }
+        let p = s.pages.len() - 1
+        if k is .Panel {
+            s.panels.push(Panel { id: ids.next("q"), page: s.pages[p].id.clone() })
+            talking = false
+            panel = true
+            continue
+        }
+        let t = l.trim()
+        if !panel {
+            if field(t, "Title") is .Some(v) { s.pages[p].title = v }
+            else if field(t, "Layout") is .Some(v) { s.pages[p].layout = v }
+            else if field(t, "Grid") is .Some(v) {
+                let cut = v.find("|") ?? v.len()
+                let g = v[0..cut].trim()
+                s.pages[p].grid = move g
+                if cut < v.len() {
+                    let h = v[cut + 1..].trim()
+                    s.pages[p].rh = if h.starts_with("rh") { h[2..].trim() } else { h.clone() }
+                }
+            }
+            else if field(t, "Book") is .Some(v) { s.pages[p].book = v }
+            else if field(t, "Extra") is .Some(v) { s.pages[p].extra = v }
+            else if field(t, "Lead") is .Some(v) { s.pages[p].lead = joined(s.pages[p].lead, v, " ") }
+            else { s.pages[p].lead = joined(s.pages[p].lead, t, " ") }
+            continue
+        }
+        let q = s.panels.len() - 1
+        if k is .Speech && talking {
+            let n = s.panels[q].lines.len() - 1
+            s.panels[q].lines[n].text = joined(s.panels[q].lines[n].text, t, " ")
+            continue
+        }
+        if field(t, "Shot") is .Some(v) { s.panels[q].shot = v; talking = false; continue }
+        if field(t, "Ref") is .Some(v) { s.panels[q].reference = v; talking = false; continue }
+        if field(t, "Extra") is .Some(v) { s.panels[q].extra = v; talking = false; continue }
+        if field(t, "Note") is .Some(v) { s.panels[q].lines.push(Line { who: "NOTE", text: v }); talking = false; continue }
+        if field(t, "Beats") is .Some(v) {
+            for b in v.split(",") { let n = b.trim(); if n != "" { s.panels[q].beats.push(beats.lookup(n) ?? n) } }
+            talking = false
+            continue
+        }
+        if speaker(l) is .Some((who, mod)) { s.panels[q].lines.push(Line { who, mod }); talking = true; continue }
+        talking = false
+        s.panels[q].text = joined(s.panels[q].text, t, "\n")
+    }
+    s
+}
+
+priv fn field(t: str, name: str) -> Option<str> {
+    if t.len() > name.len() + 1 && t.starts_with(name) && t.byte(name.len()) == ':' {
+        let v = t[name.len() + 1..].trim()
+        if v != "" { return .Some(v) }
+    }
+    .None
+}
+
+/// The .sup's script.json for these lines: a Quill delta with the marks Superscript gives each kind of line.
+pub fn sup_delta(lines: Vec<str>) -> str {
+    let ops: Vec<str> = []
+    let plain = ""
+    let front = true
+    for l in lines {
+        if numbered(l, "PAGE") is .Some(_) { front = false }
+        plain.push(l)
+        let mark = match sup_kind(l, front) {
+            .Front => "{\"frontmatter\": \"true\"}"
+            .Page => "{\"header\": 1}"
+            .Panel => "{\"header\": 2}"
+            .Section => "{\"header\": 1, \"offpage\": true}"
+            .Speech => "{\"blockquote\": true}"
+            .Speaker => "{\"header\": 3}"
+            _ => ""
+        }
+        if mark == "" { plain.push("\n"); continue }
+        if plain != "" { ops.push("{\"insert\": ${std.json.encode(plain)}}"); plain = "" }
+        ops.push("{\"attributes\": $mark, \"insert\": \"\\n\"}")
+    }
+    if plain != "" { ops.push("{\"insert\": ${std.json.encode(plain)}}") }
+    "{\"comments\": [], \"delta\": {\"ops\": [${std.text.join(ops, ", ")}]}}"
+}
+
+/// The text lines held in a .sup's script.json.
+pub fn sup_text(json: str) -> Vec<str> fails { Refused } {
+    let v = std.json.Value.parse(json) catch { _ => fail Refused { why: "script.json is not valid JSON" } }
+    let text = ""
+    let .Some(delta) = v.get_view("delta") else { fail Refused { why: "script.json has no delta" } }
+    let .Some(ops) = delta.get_view("ops") else { fail Refused { why: "script.json has no ops" } }
+    for i in 0..ops.len() {
+        if ops.at_view(i) is .Some(op) { if op.get_view("insert") is .Some(t) { if t.as_str_view() is .Some(x) { text.push(x) } } }
+    }
+    let lines = text.replace("\r\n", "\n").split("\n")
+    // Quill always ends with one line break, which is not a line of its own.
+    if lines.len() > 1 && lines[lines.len() - 1] == "" { let _ = (try lines.pop()).ok() }
+    lines
+}

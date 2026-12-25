@@ -1,0 +1,251 @@
+namespace comic
+
+pub fn Story.section_index(s: Story, id: str) -> Option<u64> { s.sections.find_index({ x => x.id == id }) }
+pub fn Story.beat_index(s: Story, id: str) -> Option<u64> { s.beats.find_index({ x => x.id == id }) }
+
+/// The printed number of every beat, in order: `12`, `I3`.
+pub fn Story.numbers(s: Story) -> Vec<str> {
+    let out: Vec<str> = []
+    let last: Map<str, u64> = Map.new()
+    let current = ""
+    let prefix = ""
+    for b in s.beats {
+        let next: u64 = 0
+        if b.section != current || out.len() == 0 {
+            current = b.section.clone()
+            prefix = ""
+            if s.section_index(current) is .Some(i) {
+                prefix = s.sections[i].prefix.clone()
+                next = s.sections[i].start
+            }
+        }
+        if next == 0 { next = (last.lookup(prefix) ?? 0) + 1 }
+        last.insert(prefix.clone(), next)
+        out.push("$prefix$next")
+    }
+    out
+}
+
+/// Finds a beat by id or by printed number.
+pub fn Story.find(s: Story, key: str) -> u64 fails { NoSuch } {
+    if s.beat_index(key) is .Some(i) { return i }
+    let up = std.text.upper(key)
+    let ns = s.numbers()
+    if ns.find_index({ n => n == up }) is .Some(i) { return i }
+    fail NoSuch { what: "beat $key" }
+}
+
+/// Keeps beats grouped in the order of their sections, without changing the order inside one.
+pub fn Story.normalize(mut s: Story) {
+    let out: Vec<Beat> = []
+    for sec in s.sections {
+        for b in s.beats { if b.section == sec.id { out.push(b.clone()) } }
+    }
+    for b in s.beats { if s.section_index(b.section) is .None { out.push(b.clone()) } }
+    s.beats = move out
+}
+
+/// Adds an empty beat after beat `at`, or at the end of `section` when `at` is `.None`.
+pub fn Story.add(mut s: Story, mut ids: Ids, at: Option<u64>, section: str) -> str {
+    let id = ids.next("b")
+    if at is .Some(i) {
+        let sec = s.beats[i].section.clone()
+        put(mut s.beats, i + 1, Beat { id: id.clone(), section: move sec })
+        return id
+    }
+    if s.sections.len() == 0 { s.sections.push(Section { id: ids.next("s"), title: "PART 1" }) }
+    let sec = if section == "" { s.sections[s.sections.len() - 1].id.clone() } else { section.clone() }
+    s.beats.push(Beat { id: id.clone(), section: move sec })
+    s.normalize()
+    id
+}
+
+/// Splits beat `i`: action from byte `at` and dialogue from line `line` move to a new beat after it.
+pub fn Story.split(mut s: Story, mut ids: Ids, i: u64, at: u64, line: u64) -> str {
+    let b = s.beats[i].clone()
+    let cut = b.action.floor_char_boundary(std.num.min(at, b.action.len()))
+    let k = std.num.min(line, b.lines.len())
+    let head: view str = b.action[0..cut]
+    let tail: view str = b.action[cut..]
+    let id = ids.next("b")
+    let rest = b.lines.slice(k, b.lines.len())
+    let next = Beat { id: id.clone(), section: b.section.clone(), action: tail.trim(), silent: b.silent && rest.len() == 0, lines: move rest, characters: b.characters.clone() }
+    s.beats[i].action = head.trim()
+    s.beats[i].lines = b.lines.slice(0, k)
+    s.beats[i].silent = b.silent && k == 0
+    put(mut s.beats, i + 1, move next)
+    id
+}
+
+fn joined(a: str, b: str, by: str) -> str {
+    if a == "" { b.clone() } else if b == "" { a.clone() } else { "$a$by$b" }
+}
+
+/// Merges beat `i` into the beat before it. The earlier beat keeps its id.
+pub fn Story.merge_up(mut s: Story, i: u64) -> str fails { Refused } {
+    if i == 0 { fail Refused { why: "the first beat has nothing before it" } }
+    let .Some(b) = (try s.beats.remove(i)).ok() else { fail Refused { why: "no such beat" } }
+    let a = s.beats[i - 1].clone()
+    a.action = joined(a.action, b.action, " ")
+    for l in b.lines { a.lines.push(l.clone()) }
+    a.silent = a.silent && b.silent
+    a.notes = joined(a.notes, b.notes, "\n")
+    for c in b.characters { if !a.characters.contains(c) { a.characters.push(c.clone()) } }
+    let id = a.id.clone()
+    s.beats[i - 1] = move a
+    id
+}
+
+/// Moves beat `i` one place up or down. At the edge of a section it crosses into the next one first.
+pub fn Story.shift(mut s: Story, i: u64, down: bool) -> u64 {
+    let sec = s.section_index(s.beats[i].section) ?? 0
+    let edge = if down { i + 1 >= s.beats.len() || s.beats[i + 1].section != s.beats[i].section } else { i == 0 || s.beats[i - 1].section != s.beats[i].section }
+    if edge {
+        // The nearest section that can hold beats: one that has some, or is the last of its kind.
+        let k = sec
+        loop {
+            if down { if k + 1 >= s.sections.len() { return i }; k += 1 }
+            else { if k == 0 { return i }; k -= 1 }
+            let id = s.sections[k].id.clone()
+            let heading_only = k + 1 < s.sections.len() && s.sections[k + 1].level > s.sections[k].level
+            if s.beats.any({ b => b.section == id }) || !heading_only { break }
+        }
+        s.beats[i].section = s.sections[k].id.clone()
+        let id = s.beats[i].id.clone()
+        s.normalize()
+        return s.beat_index(id) ?? i
+    }
+    let j = if down { i + 1 } else { i - 1 }
+    s.beats.swap(i, j)
+    j
+}
+
+/// Moves beat `i` to just after beat `after`, joining its section.
+pub fn Story.move_after(mut s: Story, i: u64, after: u64) {
+    if i == after { return }
+    let .Some(b) = (try s.beats.remove(i)).ok() else { return }
+    let j = if i < after { after - 1 } else { after }
+    b.section = s.beats[j].section.clone()
+    put(mut s.beats, j + 1, move b)
+}
+
+/// Starts a new section at beat `i`; the beats after it in the same section follow it.
+pub fn Story.section_at(mut s: Story, mut ids: Ids, i: u64, level: u64, title: str) -> str {
+    let id = ids.next("s")
+    let old = s.beats[i].section.clone()
+    let at = s.section_index(old) ?? 0
+    let prefix = s.sections[at].prefix.clone()
+    put(mut s.sections, at + 1, Section { id: id.clone(), level, title: title.clone(), prefix: move prefix })
+    for j in i..s.beats.len() { if s.beats[j].section == old { s.beats[j].section = id.clone() } }
+    id
+}
+
+/// Removes a section heading. Its beats join the section before it, or after it if it was the first.
+pub fn Story.drop_section(mut s: Story, k: u64) fails { Refused } {
+    if s.sections.len() < 2 { fail Refused { why: "a story keeps at least one section" } }
+    let .Some(gone) = (try s.sections.remove(k)).ok() else { fail Refused { why: "no such section" } }
+    let to = s.sections[if k == 0 { 0 } else { k - 1 }].id.clone()
+    for i in 0..s.beats.len() { if s.beats[i].section == gone.id { s.beats[i].section = to.clone() } }
+}
+
+// ---- Markdown ----
+
+/// `12. text` or `I3. text`: the prefix, the number and where the text starts.
+priv fn beat_head(l: str) -> Option<(str, u64, u64)> {
+    let n = l.len()
+    let i: u64 = 0
+    while i < n && i < 2 && std.text.is_ascii_upper(l.byte(i)) { i += 1 }
+    let d = i
+    while i < n && i < d + 6 && std.text.is_ascii_digit(l.byte(i)) { i += 1 }
+    if i == d || i >= n || l.byte(i) != '.' || (i + 1 < n && l.byte(i + 1) != ' ') { return .None }
+    let p: view str = l[0..d]
+    let digits: view str = l[d..i]
+    .Some((p.to_owned(), std.num.parse_u64(digits) ?? 0, std.num.min(i + 2, n)))
+}
+
+/// Reads a storyboard in the numbered-beats Markdown layout described in docs/FORMAT.md.
+pub fn story_from_md(md: str, id: str, name: str) -> Story {
+    let ids = Ids.of(md)
+    let s = Story { id: id.clone(), name: name.clone() }
+    let text = md.replace("\r\n", "\n")
+    let started = false
+    let open = false
+    let counts: Map<str, u64> = Map.new()
+    for raw in text.split("\n") {
+        if raw.starts_with("# ") && !started && s.title == "" {
+            s.title = raw[2..].clone()
+            continue
+        }
+        let level: u64 = if raw.starts_with("## ") { 2 } else if raw.starts_with("### ") { 3 } else { 0 }
+        if level > 0 {
+            started = true
+            open = false
+            s.sections.push(Section { id: ids.next("s"), level, title: raw[level + 1..].clone() })
+            continue
+        }
+        if beat_head(raw) is .Some((prefix, number, at)) {
+            started = true
+            open = true
+            if s.sections.len() == 0 { s.sections.push(Section { id: ids.next("s"), title: "" }) }
+            let k = s.sections.len() - 1
+            let first = s.beats.len() == 0 || s.beats[s.beats.len() - 1].section != s.sections[k].id
+            if first {
+                s.sections[k].prefix = prefix.clone()
+                if (counts.lookup(prefix) ?? 0) + 1 != number { s.sections[k].start = number }
+            }
+            counts.insert(prefix.clone(), number)
+            let b = Beat { id: ids.next("b"), section: s.sections[k].id.clone() }
+            let rest: str = raw[at..].clone()
+            let l = parse_line(rest)
+            if rest == "(silent)" { b.silent = true } else if l.who != "" { b.lines.push(move l) } else { b.action = move rest }
+            s.beats.push(move b)
+            continue
+        }
+        if !started { s.intro.push(raw); s.intro.push("\n"); continue }
+        if raw == "" { continue }
+        if !open { s.sections[s.sections.len() - 1].title.push("\n$raw"); continue }
+        let i = s.beats.len() - 1
+        if raw == "(silent)" { s.beats[i].silent = true; continue }
+        s.beats[i].lines.push(parse_line(raw))
+    }
+    s.intro = s.intro.trim_matches("\n").clone()
+    s
+}
+
+/// One beat as Markdown. `tag` adds its id, for agents.
+pub fn beat_md(b: Beat, number: str, tag: bool) -> str {
+    let out = if tag { "$number. [${b.id}]" } else { "$number." }
+    let from: u64 = 0
+    if b.action != "" { out.push(" ${b.action}") }
+    else if b.lines.len() > 0 { out.push(" ${show_line(b.lines[0])}"); from = 1 }
+    else if b.silent { out.push(" (silent)"); return "$out\n" }
+    out.push("\n")
+    for i in from..b.lines.len() { out.push("${show_line(b.lines[i])}\n") }
+    if b.silent { out.push("(silent)\n") }
+    out
+}
+
+/// The story in the author's own Markdown layout, byte for byte the same as an unchanged import.
+pub fn story_to_md(s: Story) -> str {
+    let out = ""
+    if s.title != "" { out.push("# ${s.title}\n\n") }
+    if s.intro != "" { out.push("${s.intro}\n\n") }
+    let numbers = s.numbers()
+    let at: u64 = 0
+    for k in 0..s.sections.len() {
+        let sec = s.sections[k].clone()
+        let has = false
+        if sec.title != "" || sec.level == 2 {
+            out.push(if sec.level == 2 { "## " } else { "### " })
+            out.push("${sec.title}\n")
+        }
+        while at < s.beats.len() && s.beats[at].section == sec.id {
+            out.push(if has || sec.title != "" { "\n" } else { "" })
+            out.push(beat_md(s.beats[at], numbers[at], false))
+            has = true
+            at += 1
+        }
+        if has && k + 1 < s.sections.len() { out.push("\n") }
+    }
+    out
+}

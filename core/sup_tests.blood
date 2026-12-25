@@ -1,0 +1,22 @@
+namespace comic
+
+const SUP: str = "Night Tram\n\nseries: Made up\nissue: 9\n\nPAGE 1\nTitle: Start\nLayout: calm\nGrid: a b / c c | rh 1, 1.4\n\nPanel 1\nShot: Wide\nBeats: 238, 12b\nA depot. Rain: a lot of it.\nNote: keep it dark\n\nMIRA: (whisper)\n  Hello?\n\nSFX:\n  DING\n\nPanel 2\nShe runs.\n\nPanel 3\nShot: Close\n\nPAGE 2\nTitle: End\nLead: One splash.\n\nPanel 1\nDark.\n\n# Cast\nMIRA | Mira | quick\n"
+
+test "superscript text goes in and out unchanged" {
+    let ids = Ids { state: 3 }
+    let beats: Map<str, str> = Map.new()
+    beats.insert("238", "b-one")
+    let lines = SUP.split("\n")
+    let s = sup_parse(lines, beats, mut ids, "main", "t", "S")
+    assert s.pages.len() == 2
+    assert s.panels.len() == 4
+    assert s.panels[0].beats == ["b-one", "12b"]
+    assert s.panels[0].lines.len() == 3
+    assert s.panels[0].lines[1] == Line { who: "MIRA", mod: "whisper", text: "Hello?" }
+    assert s.pages[0].rh == "1, 1.4"
+    let numbers: Map<str, str> = Map.new()
+    numbers.insert("b-one", "238")
+    assert std.text.join(sup_lines(s, numbers), "\n") == SUP
+    let back = sup_text(sup_delta(lines))?
+    assert std.text.join(back, "\n") == SUP
+}

@@ -1,0 +1,61 @@
+namespace comic
+
+fn merge_story(b: Story, m: Story, t: Story) -> (Story, u64) fails { std.json.Bad } {
+    let r = merge(std.json.Value.parse(std.json.encode(b))?, std.json.Value.parse(std.json.encode(m))?, std.json.Value.parse(std.json.encode(t))?)
+    let s: Story = std.json.decode(r.value.encode())?
+    (s, r.clashes.len())
+}
+
+test "edits to different beats and fields all survive" {
+    let b = story_from_md(SMALL, "t", "T")
+    let m = b.clone()
+    let t = b.clone()
+    m.beats[0].action = "Mine."
+    t.beats[0].notes = "Theirs."
+    t.beats[2].action = "Also theirs."
+    let (s, clashes) = merge_story(b, m, t)?
+    assert clashes == 0
+    assert s.beats[0].action == "Mine."
+    assert s.beats[0].notes == "Theirs."
+    assert s.beats[2].action == "Also theirs."
+}
+
+test "adding, moving and deleting merge" {
+    let b = story_from_md(SMALL, "t", "T")
+    let m = b.clone()
+    let t = b.clone()
+    let g1 = Ids { state: 1 }
+    let g2 = Ids { state: 2 }
+    let mine = m.add(mut g1, .Some(0), "")
+    let theirs = t.add(mut g2, .Some(3), "")
+    let gone = t.beats[2].id.clone()
+    t.beats.retain({ x => x.id != gone })
+    let (s, clashes) = merge_story(b, m, t)?
+    assert clashes == 0
+    assert s.beats[1].id == mine
+    assert s.beat_index(theirs) is .Some(_)
+    assert s.beat_index(gone) is .None
+    assert s.beats.len() == b.beats.len() + 1
+}
+
+test "the same field changed twice keeps mine and reports theirs" {
+    let b = story_from_md(SMALL, "t", "T")
+    let m = b.clone()
+    let t = b.clone()
+    m.beats[0].action = "Mine."
+    t.beats[0].action = "Theirs."
+    let (s, clashes) = merge_story(b, m, t)?
+    assert clashes == 1
+    assert s.beats[0].action == "Mine."
+}
+
+test "a beat deleted on one side and edited on the other is kept" {
+    let b = story_from_md(SMALL, "t", "T")
+    let m = b.clone()
+    let t = b.clone()
+    t.beats[1].action = "Edited."
+    let gone = m.beats[1].id.clone()
+    m.beats.retain({ x => x.id != gone })
+    let (s, _) = merge_story(b, m, t)?
+    assert s.beat_index(gone) is .Some(_)
+}
