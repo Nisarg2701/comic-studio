@@ -1,0 +1,883 @@
+namespace comic
+
+// The screens. Each draws from the state and sends messages; none of them changes anything.
+
+const RAIL_W: f32 = 212.0
+const SIDE_W: f32 = 292.0
+const PLAIN: Look = Look {}
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(rgb(GROUND)), clip_children: true })
+    let win = v.vp()
+    let w = win.w - RAIL_W
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        v.row("across", ui.Box { h: .Fill }) { mut v =>
+            rail(mut v, s)
+            v.col("main", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
+                top(mut v, s, w)
+                if s.root != "" { strip(mut v, s, w - 40.0) }
+                v.row("body", ui.Box { h: .Fill }) { mut v =>
+                    let side = !s.agent && s.root != "" && !(s.screen is .Find) && !(s.screen is .Settings) && !(s.screen is .Read)
+                    let mw = if side { w - SIDE_W } else { w }
+                    let pad = v.style(ui.Style { pad: ui.Insets { left: 20.0, top: 14.0, right: 20.0, bottom: 60.0 } })
+                    v.scroll("scroll", ui.Box { w: .Fixed(mw), h: .Fill, gap: 0.0, style: pad }) { mut v => body(mut v, s, mw - 40.0, win.h - 54.0 - 34.0) }
+                    if side {
+                        let dark = v.style(ui.Style { bg: .Some(rgb(SIDE)), pad: ui.Insets { left: 18.0, top: 16.0, right: 18.0, bottom: 40.0 } })
+                        v.scroll("side", ui.Box { w: .Fixed(SIDE_W), h: .Fill, gap: 10.0, style: dark }) { mut v => side_of(mut v, s, SIDE_W - 36.0) }
+                    }
+                }
+            }
+        }
+        if s.ask != "" { ask(mut v, s, win) }
+        let ctrl = ui.Mods { cmd: true }
+        v.key(ui.KeyIn.Char { ch: 'z' }, ctrl, Msg.Run(Job.Undo))
+        v.key(ui.KeyIn.Char { ch: 'y' }, ctrl, Msg.Run(Job.Redo))
+        v.key(ui.KeyIn.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, Msg.Run(Job.Redo))
+        v.key(ui.KeyIn.Char { ch: 's' }, ctrl, Msg.Run(Job.Save))
+        v.key(ui.KeyIn.Char { ch: 'f' }, ctrl, Msg.Go(Screen.Find))
+        v.key(ui.KeyIn.Char { ch: 'n' }, ctrl, if s.screen is .Beats { Msg.BeatDo("add") } else { Msg.PanelDo("add") })
+        v.key(ui.KeyIn.Char { ch: 'e' }, ctrl, Msg.Agent(!s.agent))
+        v.key(ui.KeyIn.Up, ui.Mods { opt: true }, if s.screen is .Beats { Msg.BeatDo("up") } else { Msg.PanelDo("up") })
+        v.key(ui.KeyIn.Down, ui.Mods { opt: true }, if s.screen is .Beats { Msg.BeatDo("down") } else { Msg.PanelDo("down") })
+        v.key(ui.KeyIn.PageDown, ctrl, Msg.PageDo("next"))
+        v.key(ui.KeyIn.PageUp, ctrl, Msg.PageDo("back"))
+        if s.ask != "" { v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Ask("")) }
+    }
+    // The window itself holds the keyboard when an edit was started by a button.
+    if ui.engine.mark_input_last(mut v) {
+        if ui.engine.take_input_event(mut v) is .Some(ev) {
+            if s.ask != "" && ev.kind is .Key { key, repeat } {
+                if key is .Escape { v.reply = .Some(Msg.Ask("")); v.input_reply = ui.engine.INPUT_REPLY_SEND; return }
+            }
+            match move key_op(s.ed, ev) {
+                .Some(op) => { v.reply = .Some(Msg.Type(move op)); v.input_reply = ui.engine.INPUT_REPLY_SEND }
+                .None => { v.input_reply = ui.engine.INPUT_REPLY_PASS }
+            }
+        }
+    }
+}
+
+// ---- frame ----
+
+fn nav(mut v: ui.View<Msg>, key: str, t: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(if on { rgb(CONTROL) } else { ui.Color.clear() }), hover_bg: .Some(rgb(RAISED)), pressed_bg: .Some(rgb(CONTROL)), radius: 4.0, pad: ui.Insets.xy(10.0, 6.0) })
+    v.row(key, ui.Box { w: .Fixed(RAIL_W - 24.0), style: st }) { mut v =>
+        v.on_click(move msg)
+        fit(mut v, "t", t, RAIL_W - 46.0, 14.0, TALK, if on { 0xFFFFFF } else { 0xB9BAC1 })
+    }
+}
+
+fn rail(mut v: ui.View<Msg>, s: State) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(RAIL)), pad: ui.Insets { left: 12.0, top: 16.0, right: 12.0, bottom: 30.0 } })
+    v.scroll("rail", ui.Box { w: .Fixed(RAIL_W), h: .Fill, gap: 2.0, style: bg }) { mut v =>
+        v.row("mark", ui.Box { gap: 10.0, h: .Fixed(58.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
+            // Three panels on a yellow page.
+            v.stack("logo", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0) }) { mut v =>
+                for q in [(0.0f32, 0.0f32, 36.0f32, 36.0f32, YELLOW), (4.0f32, 4.0f32, 10.0f32, 28.0f32, GROUND), (17.0f32, 4.0f32, 15.0f32, 15.0f32, GROUND), (17.0f32, 22.0f32, 15.0f32, 10.0f32, GROUND)] {
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(q.0, q.1, q.2, q.3), fill: rgb(q.4) })
+                }
+            }
+            v.col("name", ui.Box { w: .Hug }) { mut v =>
+                v.row("a", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => txt(mut v, "t", "COMIC", 19.0, HEAD, INK) }
+                v.row("b", ui.Box { h: .Fixed(18.0), align: .Center }) { mut v => txt(mut v, "t", "STUDIO", 19.0, HEAD, INK) }
+            }
+        }
+        if s.root == "" { return }
+        for i in 0..s.stories.len() {
+            let it = s.stories[i].clone()
+            let open = it.key == s.story_file.key
+            v.row_at("story", i, ui.Box { pad: ui.Insets { left: 10.0, top: 8.0, bottom: 4.0 } }) { mut v =>
+                v.on_click(Msg.Open(it.key.clone()))
+                fit(mut v, "t", it.name, RAIL_W - 40.0, 18.0, HEAD, if open { INK } else { MUTED })
+            }
+            if !open { continue }
+            nav(mut v, "beats", "Beats", s.screen is .Beats, Msg.Go(Screen.Beats))
+            for j in 0..s.scripts.len() {
+                let c = s.scripts[j].clone()
+                let here = c.key == s.script_file.key
+                nav(mut v, "script$j", if s.scripts.len() == 1 { "Script" } else { "Script: ${c.name}" }, here && s.screen is .Script, if here { Msg.Go(Screen.Script) } else { Msg.Open(c.key.clone()) })
+            }
+            if s.script_file.key != "" {
+                nav(mut v, "boards", "Boards", s.screen is .Boards, Msg.Go(Screen.Boards))
+                nav(mut v, "read", "Table read", s.screen is .Read, Msg.Go(Screen.Read))
+                let n: u64 = 0
+                for r in s.script.remarks { if !r.done { n += 1 } }
+                nav(mut v, "remarks", if n > 0 { "Notes ($n open)" } else { "Notes" }, s.screen is .Remarks, Msg.Go(Screen.Remarks))
+                nav(mut v, "compare", "Versions", s.screen is .Compare, Msg.Go(Screen.Compare))
+            }
+            btn(mut v, "newscript", "+ New script", "quiet", Msg.Ask("new script"))
+        }
+        v.row("gap", ui.Box { pad: ui.Insets { left: 10.0, top: 16.0, bottom: 2.0 } }) { mut v => label(mut v, "l", "Studio") }
+        nav(mut v, "cast", "Characters", s.screen is .Cast, Msg.Go(Screen.Cast))
+        nav(mut v, "find", "Find", s.screen is .Find, Msg.Go(Screen.Find))
+        nav(mut v, "settings", "Settings", s.screen is .Settings, Msg.Go(Screen.Settings))
+        btn(mut v, "newstory", "+ New story", "quiet", Msg.Ask("new story"))
+    }
+}
+
+fn top(mut v: ui.View<Msg>, s: State, w: f32) {
+    v.row("top", ui.Box { w: .Fixed(w), h: .Fixed(54.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { mut v =>
+        let title = ""
+        let about = ""
+        let page = s.script.page_index(s.page) ?? 0
+        match s.screen {
+            .Beats => { title = s.story.name.clone(); about = "${s.story.beats.len()} beats, ${s.story.status}" }
+            .Script => { title = "Page ${page + 1} of ${s.script.pages.len()}"; about = s.script.name.clone() }
+            .Boards => { title = if s.on.contains("spreads") { "All pages" } else { "Page ${page + 1} of ${s.script.pages.len()}" }; about = s.script.name.clone() }
+            .Read => { title = "Table read"; about = "every spoken line, in order" }
+            .Remarks => { title = "Notes"; about = s.script.name.clone() }
+            .Compare => { title = "Versions"; about = "${s.versions.len()} saved" }
+            .Cast => { title = if s.sheet.name == "" { "Characters" } else { s.sheet.name.clone() }; about = "${s.cast.len()} characters" }
+            .Find => title = "Find"
+            .Settings => title = "Settings"
+        }
+        if s.root == "" { title = "Welcome" ; about = "" }
+        fit(mut v, "title", title, w * 0.36, 25.0, HEAD, INK)
+        fit(mut v, "about", about, w * 0.2, 13.0, TALK, MUTED)
+        v.space()
+        fit(mut v, "note", s.note, w * 0.3, 13.0, TALK, if s.bad { MAGENTA } else { MUTED })
+        if s.root != "" {
+            if s.screen is .Beats || s.screen is .Script || s.screen is .Boards || s.screen is .Cast { btn(mut v, "export", "Export", "plain", Msg.Ask("export")) }
+            let seg = v.style(ui.Style { bg: .Some(rgb(RAIL)), radius: 6.0, pad: ui.Insets.all(3.0) })
+            v.row("switch", ui.Box { w: .Hug, style: seg }) { mut v =>
+                btn(mut v, "human", "Human", if s.agent { "quiet" } else { "main" }, Msg.Agent(false))
+                btn(mut v, "agent", "Agent", if s.agent { "main" } else { "quiet" }, Msg.Agent(true))
+            }
+        }
+    }
+}
+
+/// The pacing strip: one bar for each beat, or each page, inked by what it holds.
+fn strip(mut v: ui.View<Msg>, s: State, w: f32) {
+    let bars: Vec<(f32, u32, bool)> = []
+    let beats = s.screen is .Beats
+    if beats {
+        for b in s.story.beats {
+            let n = (count_words(b.action) / 3 + lines_words(b.lines)).to_f32()
+            bars.push((std.num.min(0.25 + n / 40.0, 1.0), if b.lines.any({ l => is_sound(l) }) { MAGENTA } else if b.lines.len() > 0 { CYAN } else { 0x4A4D59 }, b.id == s.beat || (s.beat == "" && b.section == s.section)))
+        }
+    } else if s.screen is .Script || s.screen is .Boards {
+        let words: Map<str, u64> = Map.new()
+        for q in s.script.panels { words.insert(q.page.clone(), (words.lookup(q.page) ?? 0) + lines_words(q.lines)) }
+        for p in s.script.pages {
+            let n = words.lookup(p.id) ?? 0
+            bars.push((std.num.min(0.15 + n.to_f32() / 200.0, 1.0), if n > PAGE_WORDS { MAGENTA } else if n > 0 { CYAN } else { 0x4A4D59 }, p.id == s.page))
+        }
+    }
+    if bars.len() == 0 { return }
+    let step = std.num.min(w / bars.len().to_f32(), 26.0)
+    v.row("pace", ui.Box { h: .Fixed(34.0), pad: ui.Insets { left: 20.0 } }) { mut v =>
+        v.stack("bars", ui.Box { w: .Fixed(step * bars.len().to_f32()), h: .Fixed(30.0) }) { mut v =>
+            for i in 0..bars.len() {
+                let h = bars[i].0 * 26.0
+                let gap: f32 = if step > 5.0 { 2.0 } else { 0.6 }
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(i.to_f32() * step, 28.0 - h, step - gap, h), fill: rgb(if bars[i].2 { YELLOW } else { bars[i].1 }) })
+            }
+        }
+        v.on_input({ move ev =>
+            if ev.kind is .Down { button, clicks } {
+                let i = std.num.min((std.num.max(ev.x, 0.0) / step).to_u64(), bars.len() - 1)
+                return ui.Reply.Send(if beats { Msg.Beat(s.story.beats[i].id.clone()) } else { Msg.Page(s.script.pages[i].id.clone()) })
+            }
+            ui.Reply.Pass
+        })
+    }
+}
+
+fn body(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    if s.root == "" { welcome(mut v, s, w); return }
+    if s.agent { agent(mut v, s, w); return }
+    match s.screen {
+        .Beats => beats(mut v, s, w)
+        .Script => script(mut v, s, w)
+        .Boards => if s.on.contains("spreads") { spreads(mut v, s, w) } else { board(mut v, s, w, h) }
+        .Read => read(mut v, s, w)
+        .Remarks => remarks(mut v, s, w)
+        .Compare => compare(mut v, s, w)
+        .Cast => cast(mut v, s, w)
+        .Find => find(mut v, s, w)
+        .Settings => settings(mut v, s, w)
+    }
+}
+
+fn welcome(mut v: ui.View<Msg>, s: State, w: f32) {
+    v.col("welcome", ui.Box { gap: 14.0, pad: ui.Insets { top: 40.0 } }) { mut v =>
+        txt(mut v, "h", "Where should your stories live?", 34.0, HEAD, INK)
+        para(mut v, "p", "Choose an empty folder, or one that Comic Studio already uses. Everything is kept there as plain files, on this computer only.", 520.0, Look { size: 15.0, lh: 23.0, color: 0xB9BAC1 })
+        v.row("r", ui.Box { w: .Hug }) { mut v => btn(mut v, "choose", "Choose a folder", "main", Msg.Run(Job.ChooseData)) }
+    }
+}
+
+/// What an agent reads for this screen: the output of the command shown above it.
+fn agent(mut v: ui.View<Msg>, s: State, w: f32) {
+    v.col("agent", ui.Box { gap: 12.0 }) { mut v =>
+        v.row("cmd", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            fit(mut v, "c", s.agent_command, w - 130.0, 13.0, MONO, YELLOW)
+            btn(mut v, "copy", "Copy text", "plain", Msg.Run(Job.Copy(s.agent_text.clone())))
+        }
+        let lines = s.agent_text.split("\n")
+        v.col("text", ui.Box {}) { mut v => for i in 0..std.num.min(lines.len(), 1500) {
+            let l = lines[i].clone()
+            let color: u32 = if l.starts_with("#") || l.starts_with("Panel ") { YELLOW } else if l.starts_with("SFX") || l.contains("crowded:") { MAGENTA } else { 0xC9CBD2 }
+            v.row_at("l", i, ui.Box { h: .Hug }) { mut v => para(mut v, "t", l, w, Look { size: 13.0, lh: 19.0, face: MONO, color }) }
+        } }
+    }
+}
+
+// ---- beats ----
+
+fn lines_view(mut v: ui.View<Msg>, lines: Vec<Line>, w: f32) {
+    for i in 0..lines.len() {
+        let l = lines[i].clone()
+        let loud = is_sound(l)
+        v.row_at("line", i, ui.Box { pad: ui.Insets { top: 5.0 } }) { mut v =>
+            v.row("who", ui.Box { w: .Fixed(118.0), h: .Fixed(21.0), align: .Center }) { mut v => fit(mut v, "n", if l.mod == "" { l.who.clone() } else { "${l.who} (${l.mod})" }, 112.0, 15.0, HEAD, if loud { MAGENTA } else if is_speech(l) { CYAN } else { MUTED }) }
+            para(mut v, "t", l.text, w - 118.0, Look { size: if loud { 17.0 } else { 14.0 }, face: if loud { HEAD } else { TALK }, color: if loud { MAGENTA } else { INK } })
+        }
+    }
+}
+
+fn beats(mut v: ui.View<Msg>, s: State, w: f32) {
+    let ns = s.story.numbers()
+    let k = s.story.section_index(s.section) ?? 0
+    if s.story.sections.len() == 0 { return }
+    let sec = s.story.sections[k].clone()
+    v.row("where", ui.Box { gap: 10.0, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+        edit_box(mut v, s, "title", spot("section.title", sec.id), w, Look { size: 22.0, lh: 28.0, face: HEAD }, false, "Name this part")
+    }
+    let none = true
+    for i in 0..s.story.beats.len() {
+        let b = s.story.beats[i].clone()
+        if b.section != sec.id { continue }
+        none = false
+        let on = b.id == s.beat
+        let st = v.style(ui.Style { bg: if on { .Some(rgb(RAISED)) } else { .None }, hover_bg: .Some(rgb(if on { RAISED } else { 0x15161B })), radius: 5.0, pad: ui.Insets { left: 12.0, top: 11.0, right: 12.0, bottom: 12.0 } })
+        let tw = w - 24.0 - 58.0
+        v.row("beat ${b.id}", ui.Box { w: .Fixed(w), style: st }) { mut v =>
+            v.on_click(Msg.Beat(b.id.clone()))
+            v.row("no", ui.Box { w: .Fixed(58.0) }) { mut v => txt(mut v, "n", ns[i], 23.0, HEAD, if on { YELLOW } else { DIM }) }
+            v.col("what", ui.Box { w: .Fixed(tw), gap: 0.0 }) { mut v =>
+                if on || b.action != "" { edit_box(mut v, s, "action", spot("beat.action", b.id), tw, PLAIN, on, "What happens in this instant?") }
+                if on {
+                    v.row("space", ui.Box { h: .Fixed(8.0) }) { mut _v => {} }
+                    edit_box(mut v, s, "lines", spot("beat.lines", b.id), tw, PLAIN, true, "NAME: what they say.  SFX: a sound")
+                } else {
+                    lines_view(mut v, b.lines, tw)
+                    if b.silent { txt(mut v, "silent", "silent", 13.0, TALK, DIM) }
+                    if b.notes != "" { fit(mut v, "notes", "Note: ${b.notes}", tw, 12.0, TALK, DIM) }
+                }
+            }
+        }
+    }
+    if none {
+        // An act that is only a heading shows the parts under it.
+        let parts: Vec<(str, str, Msg)> = []
+        for j in k + 1..s.story.sections.len() {
+            if s.story.sections[j].level <= sec.level { break }
+            parts.push((s.story.sections[j].title.replace("\n", " "), "plain", Msg.Section(s.story.sections[j].id.clone())))
+        }
+        para(mut v, "none", if parts.len() > 0 { "This act is made of these parts." } else { "No beats here yet. Press Ctrl+N to write the first one." }, w, Look { color: MUTED })
+        v.row("ps", ui.Box { pad: ui.Insets { top: 12.0 } }) { mut v => flow(mut v, "parts", w, parts) }
+    }
+    v.row("after", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets { top: 16.0, left: 70.0 } }) { mut v =>
+        btn(mut v, "add", "Add beat", "plain", Msg.BeatDo("add"))
+        if k + 1 < s.story.sections.len() { btn(mut v, "next", "Next: ${s.story.sections[k + 1].title.replace("\n", " ")}", "quiet", Msg.Section(s.story.sections[k + 1].id.clone())) }
+    }
+}
+
+fn side_of(mut v: ui.View<Msg>, s: State, w: f32) {
+    match s.screen {
+        .Beats => beats_side(mut v, s, w)
+        .Script => script_side(mut v, s, w)
+        .Boards => board_side(mut v, s, w)
+        .Remarks => remarks_side(mut v, s, w)
+        .Compare => compare_side(mut v, s, w)
+        .Cast => cast_side(mut v, s, w)
+        _ => {}
+    }
+}
+
+fn beats_side(mut v: ui.View<Msg>, s: State, w: f32) {
+    if s.story.beat_index(s.beat) is .Some(i) {
+        let b = s.story.beats[i].clone()
+        heading(mut v, "h", "Beat ${s.story.numbers()[i]}")
+        flow(mut v, "ops", w, [("Add after", "plain", Msg.BeatDo("add")), ("Split here", "plain", Msg.BeatDo("split")), ("Merge up", "plain", Msg.BeatDo("merge")), ("Up", "plain", Msg.BeatDo("up")), ("Down", "plain", Msg.BeatDo("down")), ("Silent", if b.silent { "on" } else { "plain" }, Msg.BeatDo("silent")), ("Delete", "quiet", Msg.BeatDo("delete"))])
+        label(mut v, "l1", "Who is here")
+        let who: Vec<(str, str, Msg)> = []
+        for c in s.cast {
+            let by_name = !b.characters.contains(c.id) && appears(c, b.characters, b.lines, b.action)
+            who.push((if by_name { "${c.name} (named)" } else { c.name.clone() }, if b.characters.contains(c.id) || by_name { "on" } else { "plain" }, Msg.Cast(c.id.clone())))
+        }
+        who.push(("+ New", "quiet", Msg.Ask("new character")))
+        flow(mut v, "cast", w, who)
+        label(mut v, "l2", "Notes")
+        edit_box(mut v, s, "notes", spot("beat.notes", b.id), w, PLAIN, true, "Only for you. Never lettered.")
+        label(mut v, "l3", "Start something new at this beat")
+        flow(mut v, "sec", w, [("New part here", "plain", Msg.BeatDo("part")), ("New act here", "plain", Msg.BeatDo("act"))])
+    }
+    heading(mut v, "acts", "Acts and parts")
+    v.col("outline", ui.Box { gap: 1.0 }) { mut v =>
+        for i in 0..s.story.sections.len() {
+            let x = s.story.sections[i].clone()
+            let n: u64 = 0
+            for b in s.story.beats { if b.section == x.id { n += 1 } }
+            let on = x.id == s.section
+            let st = v.style(ui.Style { bg: .Some(if on { rgb(CONTROL) } else { ui.Color.clear() }), hover_bg: .Some(rgb(RAISED)), radius: 4.0, pad: ui.Insets { left: if x.level == 2 { 6.0 } else { 16.0 }, top: 5.0, right: 6.0, bottom: 5.0 } })
+            v.row_ix(i, ui.Box { style: st, align: .Center }) { mut v =>
+                v.on_click(Msg.Section(x.id.clone()))
+                fit(mut v, "t", x.title, w - 60.0, 13.0, if x.level == 2 { BOLD } else { TALK }, if on { INK } else { 0xB9BAC1 })
+                v.space()
+                if n > 0 { txt(mut v, "n", "$n", 12.0, TALK, DIM) }
+            }
+        }
+    }
+    flow(mut v, "drop", w, [("Remove this heading", "quiet", Msg.BeatDo("drop-section"))])
+}
+
+// ---- script ----
+
+fn script(mut v: ui.View<Msg>, s: State, w: f32) {
+    let .Some(i) = s.script.page_index(s.page) else {
+        para(mut v, "none", "This script has no pages yet.", w, Look { color: MUTED })
+        btn(mut v, "add", "Add a page", "main", Msg.PageDo("add"))
+        return
+    }
+    v.row("where", ui.Box { pad: ui.Insets { bottom: 8.0 } }) { mut v => edit_box(mut v, s, "title", spot("page.title", s.page), w, Look { size: 22.0, lh: 28.0, face: HEAD }, false, "Name this page") }
+    let nums = number_map(s.story)
+    let on = s.script.panels_of(s.page)
+    let tw = w - 24.0 - 58.0
+    for k in 0..on.len() {
+        let q = s.script.panels[on[k]].clone()
+        let me = q.id == s.panel
+        let st = v.style(ui.Style { bg: if me { .Some(rgb(RAISED)) } else { .None }, hover_bg: .Some(rgb(if me { RAISED } else { 0x15161B })), radius: 5.0, pad: ui.Insets { left: 12.0, top: 11.0, right: 12.0, bottom: 12.0 } })
+        v.row("panel ${q.id}", ui.Box { w: .Fixed(w), style: st }) { mut v =>
+            v.on_click(Msg.Panel(q.id.clone()))
+            v.row("no", ui.Box { w: .Fixed(58.0) }) { mut v => txt(mut v, "n", "${k + 1}", 23.0, HEAD, if me { YELLOW } else { DIM }) }
+            v.col("what", ui.Box { w: .Fixed(tw) }) { mut v =>
+                if me || q.text != "" { edit_box(mut v, s, "text", spot("panel.text", q.id), tw, PLAIN, me, "What the panel shows") }
+                if me {
+                    v.row("space", ui.Box { h: .Fixed(8.0) }) { mut _v => {} }
+                    edit_box(mut v, s, "lines", spot("panel.lines", q.id), tw, PLAIN, true, "NAME: what they say.  SFX: a sound")
+                } else { lines_view(mut v, q.lines, tw) }
+                let info: Vec<str> = []
+                if q.shot != "" && !me { info.push(q.shot.clone()) }
+                for b in q.beats { info.push("beat ${nums.lookup(b) ?? b.clone()}") }
+                let crowd = false
+                for l in q.lines { if !is_sound(l) && !is_note(l) { let n = count_words(l.text); if n > BALLOON_WORDS { crowd = true; info.push("crowded balloon: $n words") } } }
+                let n = lines_words(q.lines)
+                if n > PANEL_WORDS { crowd = true; info.push("crowded panel: $n words") }
+                v.row("info", ui.Box { pad: ui.Insets { top: 5.0 } }) { mut v => fit(mut v, "i", std.text.join(info, ",  "), tw, 12.0, TALK, if crowd { MAGENTA } else { DIM }) }
+            }
+        }
+    }
+    v.row("after", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets { top: 16.0, left: 70.0 } }) { mut v =>
+        btn(mut v, "add", "Add panel", "plain", Msg.PanelDo("add"))
+        if i + 1 < s.script.pages.len() { btn(mut v, "next", "Next page", "quiet", Msg.PageDo("next")) }
+    }
+}
+
+fn page_card(mut v: ui.View<Msg>, s: State, w: f32) {
+    if s.shots.lookup("page ${s.page}") is .Some(p) {
+        v.row("card", ui.Box { w: .Fixed(w), justify: .Center }) { mut v =>
+            v.on_click(Msg.Go(Screen.Boards))
+            v.image("img", ui.Size { w: 170.0, h: 170.0 * p.h.to_f32() / p.w.to_f32() }, p.id)
+        }
+    }
+}
+
+fn page_ops(mut v: ui.View<Msg>, s: State, w: f32) {
+    let .Some(i) = s.script.page_index(s.page) else { return }
+    let words: u64 = 0
+    let balloons: u64 = 0
+    for q in s.script.panels_of(s.page) { words += lines_words(s.script.panels[q].lines); for l in s.script.panels[q].lines { if is_speech(l) { balloons += 1 } } }
+    heading(mut v, "ph", "Page ${i + 1}")
+    txt(mut v, "pw", "$words words, $balloons balloons", 13.0, TALK, if words > PAGE_WORDS { MAGENTA } else { MUTED })
+    flow(mut v, "pageops", w, [("Back", "plain", Msg.PageDo("back")), ("Next", "plain", Msg.PageDo("next")), ("Add page", "plain", Msg.PageDo("add")), ("Move earlier", "plain", Msg.PageDo("earlier")), ("Move later", "plain", Msg.PageDo("later")), ("Double page", if s.script.pages[i].spread { "on" } else { "plain" }, Msg.PageDo("spread")), ("Add note", "plain", Msg.PanelDo("remark-page")), ("Delete page", "quiet", Msg.PageDo("delete"))])
+}
+
+fn script_side(mut v: ui.View<Msg>, s: State, w: f32) {
+    if s.script.panel_index(s.panel) is .Some(i) {
+        heading(mut v, "h", "Panel ${panel_label(s.script, i)}")
+        flow(mut v, "ops", w, [("Add after", "plain", Msg.PanelDo("add")), ("Split here", "plain", Msg.PanelDo("split")), ("Merge up", "plain", Msg.PanelDo("merge")), ("Up", "plain", Msg.PanelDo("up")), ("Down", "plain", Msg.PanelDo("down")), ("Add note", "plain", Msg.PanelDo("remark")), ("Delete", "quiet", Msg.PanelDo("delete"))])
+        label(mut v, "l1", "Shot")
+        edit_box(mut v, s, "shot", spot("panel.shot", s.panel), w, PLAIN, true, "Wide, close, over the shoulder")
+        let bs: Vec<(str, str, Msg)> = []
+        let nums = number_map(s.story)
+        for b in s.script.panels[i].beats { if nums.lookup(b) is .Some(n) { bs.push(("Beat $n", "plain", Msg.Jump { doc: s.story_file.key.clone(), id: b.clone() })) } }
+        if bs.len() > 0 { label(mut v, "l2", "Made from"); flow(mut v, "beats", w, bs) }
+    }
+    page_ops(mut v, s, w)
+    page_card(mut v, s, w)
+}
+
+// ---- boards ----
+
+/// The size the page is shown at.
+pub fn board_size(w: f32, h: f32) -> ui.Size {
+    let ph = std.num.max(std.num.min(h - 34.0, w * 2560.0 / 1911.0), 200.0)
+    ui.Size { w: ph * 1911.0 / 2560.0, h: ph }
+}
+
+fn board(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
+    let .Some(shot) = s.shots.lookup("page ${s.page}") else { return }
+    let z = board_size(w, h)
+    let k = z.w / 1911.0
+    v.row("hold", ui.Box { w: .Fixed(w), justify: .Center }) { mut v =>
+        v.stack("page", ui.Box { w: .Fixed(z.w), h: .Fixed(z.h) }) { mut v =>
+            v.image("img", z, shot.id)
+            if s.script.panel_index(s.panel) is .Some(i) {
+                if box_of(s, i) is .Some(r) { v.col("marks", ui.Box { w: .Fixed(z.w), h: .Fixed(z.h) }) { mut v =>
+                    outline(mut v, r.x.to_f32() * k, r.y.to_f32() * k, r.w.to_f32() * k, r.h.to_f32() * k, 3.0, YELLOW)
+                    if s.line is .Some(n) {
+                        for l in letters_of(s, i) {
+                            if l.line != n { continue }
+                            outline(mut v, (l.x - l.rx).to_f32() * k - 3.0, (l.y - l.ry).to_f32() * k - 3.0, l.rx.to_f32() * 2.0 * k + 6.0, l.ry.to_f32() * 2.0 * k + 6.0, 2.0, CYAN)
+                            if l.tip is .Some(t) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(t.0.to_f32() * k - 7.0, t.1.to_f32() * k - 7.0, 14.0, 14.0), fill: rgb(MAGENTA), radius: 7.0, border_w: 2.0, border_color: rgb(0xFFFFFF) }) }
+                        }
+                    }
+                } }
+            }
+        }
+        v.on_input({ move ev =>
+            let x = ev.x.to_f64()
+            let y = ev.y.to_f64()
+            let pw = z.w.to_f64()
+            match ev.kind {
+                .Down { button, clicks } => ui.Reply.Send(Msg.Pointer { x, y, w: pw, clicks: clicks.to_u64(), phase: 0 })
+                .Move => if s.drag is .None { ui.Reply.Pass } else { ui.Reply.Send(Msg.Pointer { x, y, w: pw, clicks: 0, phase: 1 }) }
+                .Up { button } => ui.Reply.Send(Msg.Pointer { x, y, w: pw, clicks: 0, phase: 2 })
+                .Cancel => ui.Reply.Send(Msg.Pointer { x, y, w: pw, clicks: 0, phase: 2 })
+                .Wheel { dx, dy, precise } => ui.Reply.Send(Msg.Wheel { up: dy > 0.0 })
+                _ => ui.Reply.Pass
+            }
+        })
+    }
+    if s.on.contains("pencil") { txt(mut v, "hint", "Pencil: drag inside a panel to sketch", 12.0, TALK, YELLOW) }
+}
+
+fn outline(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, t: f32, color: u32) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: ui.Color.clear(), border_w: t, border_color: rgb(color) })
+}
+
+fn grid_button(mut v: ui.View<Msg>, i: u64, g: (str, str), n: u64, on: bool) {
+    let cells = layout(Page { id: "", grid: g.0.clone(), rh: g.1.clone() }, n, 0.05, 0.04)
+    let st = v.style(ui.Style { bg: .Some(rgb(if on { YELLOW } else { CONTROL })), hover_bg: .Some(rgb(if on { YELLOW } else { 0x434755 })), radius: 3.0, pad: ui.Insets.all(5.0) })
+    v.stack_at("grid", i, ui.Box { w: .Fixed(44.0), h: .Fixed(56.0), style: st }) { mut v =>
+        v.on_click(Msg.Grid { grid: g.0.clone(), rh: g.1.clone() })
+        for c in cells { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(5.0 + c.x.to_f32() * 34.0, 5.0 + c.y.to_f32() * 46.0, c.w.to_f32() * 34.0, c.h.to_f32() * 46.0), fill: rgb(PAPER) }) }
+    }
+}
+
+fn board_side(mut v: ui.View<Msg>, s: State, w: f32) {
+    flow(mut v, "mode", w, [("All pages", if s.on.contains("spreads") { "on" } else { "plain" }, Msg.Toggle("spreads")), ("Pencil", if s.on.contains("pencil") { "on" } else { "plain" }, Msg.Toggle("pencil")), ("Lettering", if s.on.contains("bare") { "plain" } else { "on" }, Msg.Toggle("bare"))])
+    let on = s.script.panels_of(s.page)
+    if s.script.panel_index(s.panel) is .Some(i) {
+        let q = s.script.panels[i].clone()
+        heading(mut v, "h", "Panel ${panel_label(s.script, i)}")
+        if q.text != "" { para(mut v, "text", q.text, w, Look { size: 13.0, lh: 18.0, color: 0xB9BAC1 }) }
+        label(mut v, "l1", "Dialogue and sounds: click one, then drag it on the page")
+        for k in 0..q.lines.len() {
+            let l = q.lines[k].clone()
+            let me = s.line == .Some(k)
+            let st = v.style(ui.Style { bg: .Some(rgb(if me { 0x2B2E38 } else { RAISED })), hover_bg: .Some(rgb(CONTROL)), radius: 4.0, pad: ui.Insets.all(8.0) })
+            v.col_at("ln", k, ui.Box { w: .Fixed(w), gap: 6.0, style: st }) { mut v =>
+                if !me { v.on_click(Msg.Line(k)) }
+                if !me {
+                    fit(mut v, "who", if l.mod == "" { l.who.clone() } else { "${l.who} (${l.mod})" }, w - 16.0, 14.0, HEAD, if is_sound(l) { MAGENTA } else { CYAN })
+                    para(mut v, "t", l.text, w - 16.0, Look { size: 13.0, lh: 18.0 })
+                } else {
+                    edit_box(mut v, s, "who", Spot { name: "line.who", id: q.id.clone(), n: k }, w - 16.0, Look { size: 14.0, lh: 19.0, face: HEAD, color: if is_sound(l) { MAGENTA } else { CYAN } }, true, "WHO")
+                    edit_box(mut v, s, "text", Spot { name: "line.text", id: q.id.clone(), n: k }, w - 16.0, Look { size: 13.0, lh: 18.0 }, true, "What they say")
+                    let p = l.place.clone() ?? default_place(q.lines, k)
+                    label(mut v, "sl", "Size ${p.size}%")
+                    slider(mut v, w - 16.0, p.size)
+                    let ops: Vec<(str, str, Msg)> = []
+                    if is_speech(l) {
+                        ops.push(("No tail", if p.tail == "none" { "on" } else { "plain" }, Msg.LineDo("tail")))
+                        if k > 0 { ops.push(("Join to last", if p.chain { "on" } else { "plain" }, Msg.LineDo("chain"))) }
+                    }
+                    ops.push(("Reset place", "plain", Msg.LineDo("reset")))
+                    if k > 0 { ops.push(("Earlier", "plain", Msg.LineDo("earlier"))) }
+                    if k + 1 < q.lines.len() { ops.push(("Later", "plain", Msg.LineDo("later"))) }
+                    ops.push(("Delete", "quiet", Msg.LineDo("delete")))
+                    flow(mut v, "ops", w - 16.0, ops)
+                }
+            }
+        }
+        flow(mut v, "addline", w, [("Add balloon", "main", Msg.LineDo("add")), ("Add sound", "plain", Msg.LineDo("add-sound")), ("Add caption", "plain", Msg.LineDo("add-caption"))])
+        label(mut v, "l2", "Picture")
+        let pics: Vec<(str, str, Msg)> = [(if q.image == "" { "Choose picture" } else { "Change picture" }, "plain", Msg.Run(Job.Picture))]
+        if q.image != "" {
+            pics.push(("Zoom in", "plain", Msg.Zoom(15)))
+            pics.push(("Zoom out", "plain", Msg.Zoom(-15)))
+            pics.push(("Fill panel", "plain", Msg.PanelDo("fit")))
+            pics.push(("Remove", "quiet", Msg.PanelDo("clear")))
+        }
+        if q.sketch.len() > 0 { pics.push(("Rub out sketch", "quiet", Msg.PanelDo("rub"))) }
+        flow(mut v, "pics", w, pics)
+        flow(mut v, "ops", w, [("Add panel", "plain", Msg.PanelDo("add")), ("Move earlier", "plain", Msg.PanelDo("up")), ("Move later", "plain", Msg.PanelDo("down")), ("Add note", "plain", Msg.PanelDo("remark")), ("Delete panel", "quiet", Msg.PanelDo("delete"))])
+    }
+    let .Some(i) = s.script.page_index(s.page) else { return }
+    let page = s.script.pages[i].clone()
+    page_ops(mut v, s, w)
+    label(mut v, "l3", "Panel layout")
+    let gs = grid_choices(on.len())
+    v.col("grids", ui.Box { gap: 6.0 }) { mut v =>
+        for r in 0..(gs.len() + 4) / 5 { v.row_ix(r, ui.Box { gap: 6.0 }) { mut v => for j in r * 5..std.num.min(gs.len(), r * 5 + 5) {
+            grid_button(mut v, j, gs[j], on.len(), if page.grid == "" { j == 0 } else { page.grid == gs[j].0 && page.rh == gs[j].1 })
+        } } }
+    }
+    v.row("own", ui.Box { gap: 6.0 }) { mut v =>
+        edit_box(mut v, s, "grid", spot("page.grid", page.id), w * 0.62 - 3.0, Look { size: 13.0, lh: 18.0, face: MONO }, true, "a a b / c c c")
+        edit_box(mut v, s, "rh", spot("page.rh", page.id), w * 0.38 - 3.0, Look { size: 13.0, lh: 18.0, face: MONO }, true, "1, 1.5")
+    }
+    if grid_fault(page.grid, page.rh, on.len()) is .Some(why) { para(mut v, "fault", "$why, so the usual layout is shown", w, Look { size: 12.0, lh: 17.0, color: MAGENTA }) }
+    label(mut v, "l4", "Gutter")
+    v.row("gutters", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let colors = ["#ffffff", "#000000", "#f3ead7", "#0f1a2e"]
+        for j in 0..colors.len() {
+            let me = page.gutter == colors[j]
+            let st = v.style(ui.Style { bg: .Some(rgb(hex_color(colors[j]) ?? 0)), radius: 4.0, border_w: 2.0, border: .Some(rgb(if me { YELLOW } else { EDGE })) })
+            v.row_ix(j, ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: st }) { mut v => v.on_click(Msg.Gutter { color: colors[j].clone(), all: false }) }
+        }
+        btn(mut v, "all", "On every page", "quiet", Msg.Gutter { color: page.gutter.clone(), all: true })
+    }
+    flow(mut v, "reset", w, [("Reset all lettering on this page", "quiet", Msg.PageDo("places"))])
+}
+
+fn slider(mut v: ui.View<Msg>, w: f32, size: u64) {
+    let x = (size.to_f32() - 60.0) / 100.0 * (w - 14.0)
+    v.stack("size", ui.Box { w: .Fixed(w), h: .Fixed(18.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 7.0, w, 4.0), fill: rgb(EDGE), radius: 2.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 2.0, 14.0, 14.0), fill: rgb(YELLOW), radius: 7.0 })
+        v.on_drag({ ev => .Some(Msg.Size((60.0 + std.num.clamp((ev.x - 7.0) / (w - 14.0), 0.0, 1.0) * 100.0).to_u64())) })
+    }
+}
+
+fn spreads(mut v: ui.View<Msg>, s: State, w: f32) {
+    let tw: f32 = 132.0
+    let th = tw * 2560.0 / 1911.0
+    let pairs = facing(s.script)
+    let per = std.num.max(((w + 26.0) / (tw * 2.0 + 28.0)).to_u64(), 1)
+    v.col("spreads", ui.Box { gap: 22.0 }) { mut v =>
+        for r in 0..(pairs.len() + per - 1) / per {
+            v.row_ix(r, ui.Box { gap: 26.0 }) { mut v =>
+                for j in r * per..std.num.min(pairs.len(), r * per + per) {
+                    v.row_at("pair", j, ui.Box { w: .Fixed(tw * 2.0 + 2.0), gap: 2.0 }) { mut v =>
+                        for side in 0..2u64 {
+                            let one = if side == 0 { pairs[j].0 } else { pairs[j].1 }
+                            v.col_ix(side, ui.Box { w: .Fixed(tw), gap: 4.0 }) { mut v =>
+                                if one is .Some(i) {
+                                    let id = s.script.pages[i].id.clone()
+                                    v.on_click(Msg.Page(id.clone()))
+                                    v.stack("t", ui.Box { w: .Fixed(tw), h: .Fixed(th) }) { mut v =>
+                                        if s.shots.lookup("thumb $id") is .Some(p) { v.image("img", ui.Size { w: tw, h: th }, p.id) }
+                                        else { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, tw, th), fill: rgb(CONTROL) }) }
+                                        if id == s.page { v.col("m", ui.Box { w: .Fixed(tw), h: .Fixed(th) }) { mut v => outline(mut v, 0.0, 0.0, tw, th, 3.0, YELLOW) } }
+                                    }
+                                    fit(mut v, "n", "${i + 1}  ${s.script.pages[i].title}", tw, 12.0, TALK, if id == s.page { YELLOW } else { MUTED })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- table read and notes ----
+
+const READ_PAGES: u64 = 10
+
+fn read(mut v: ui.View<Msg>, s: State, w: f32) {
+    let n = s.script.pages.len()
+    let to = std.num.min(s.from + READ_PAGES, n)
+    let cw = std.num.min(w, 780.0)
+    for i in s.from..to {
+        v.col_at("page", i, ui.Box { w: .Fixed(cw), pad: ui.Insets { bottom: 22.0 } }) { mut v =>
+            txt(mut v, "h", "Page ${i + 1}", 19.0, HEAD, MUTED)
+            let on = s.script.panels_of(s.script.pages[i].id)
+            for k in 0..on.len() {
+                let q = s.script.panels[on[k]].clone()
+                for j in 0..q.lines.len() {
+                    let l = q.lines[j].clone()
+                    if is_note(l) { continue }
+                    let st = v.style(ui.Style { hover_bg: .Some(rgb(RAISED)), radius: 4.0, pad: ui.Insets.xy(8.0, 5.0) })
+                    v.row_at("l$k", j, ui.Box { style: st }) { mut v =>
+                        v.on_click(Msg.Jump { doc: s.script_file.key.clone(), id: q.id.clone() })
+                        v.row("at", ui.Box { w: .Fixed(46.0), h: .Fixed(24.0), align: .Center }) { mut v => txt(mut v, "n", "${k + 1}", 13.0, TALK, DIM) }
+                        v.row("who", ui.Box { w: .Fixed(150.0), h: .Fixed(24.0), align: .Center }) { mut v => fit(mut v, "n", if l.mod == "" { l.who.clone() } else { "${l.who} (${l.mod})" }, 144.0, 16.0, HEAD, if is_sound(l) { MAGENTA } else if is_speech(l) { CYAN } else { MUTED }) }
+                        para(mut v, "t", l.text, cw - 212.0, Look { size: 16.0, lh: 24.0 })
+                    }
+                }
+            }
+        }
+    }
+    v.row("turn", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+        if s.from > 0 { btn(mut v, "back", "Earlier pages", "plain", Msg.From(s.from - std.num.min(READ_PAGES, s.from))) }
+        if to < n { btn(mut v, "next", "Read on from page ${to + 1}", "main", Msg.From(to)) }
+    }
+}
+
+fn remarks(mut v: ui.View<Msg>, s: State, w: f32) {
+    let cw = std.num.min(w, 780.0)
+    let shown: u64 = 0
+    for i in 0..s.script.remarks.len() {
+        let r = s.script.remarks[i].clone()
+        if r.done && !s.on.contains("done") { continue }
+        shown += 1
+        let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 5.0, pad: ui.Insets.all(12.0) })
+        v.row("gap ${r.id}", ui.Box { w: .Fixed(cw), pad: ui.Insets { bottom: 10.0 } }) { mut v => v.col("r", ui.Box { gap: 8.0, style: st }) { mut v =>
+            let at = "Something that is gone"
+            if s.script.panel_index(r.on) is .Some(q) { at = "Panel ${panel_label(s.script, q)}" } else if s.script.page_index(r.on) is .Some(p) { at = "Page ${p + 1}" }
+            v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                btn(mut v, "at", at, "plain", Msg.Jump { doc: s.script_file.key.clone(), id: r.on.clone() })
+                v.space()
+                btn(mut v, "done", if r.done { "Open again" } else { "Done" }, "plain", Msg.RemarkDo { id: r.id.clone(), what: "done" })
+                btn(mut v, "delete", "Delete", "quiet", Msg.RemarkDo { id: r.id.clone(), what: "delete" })
+            }
+            edit_box(mut v, s, "text", spot("remark.text", r.id), cw - 24.0, PLAIN, true, "What should change?")
+            edit_box(mut v, s, "reply", spot("remark.reply", r.id), cw - 24.0, Look { size: 13.0, lh: 19.0, color: CYAN }, r.reply != "", "Answer")
+        } }
+    }
+    if shown == 0 { para(mut v, "none", "No open notes. Select a panel in Script or Boards and press Add note.", cw, Look { color: MUTED }) }
+}
+
+fn remarks_side(mut v: ui.View<Msg>, s: State, w: f32) {
+    heading(mut v, "h", "Show")
+    flow(mut v, "f", w, [("Finished notes too", if s.on.contains("done") { "on" } else { "plain" }, Msg.Toggle("done"))])
+    para(mut v, "p", "Notes are never lettered. An agent can read them, answer them and mark them done.", w, Look { size: 13.0, lh: 19.0, color: MUTED })
+}
+
+// ---- versions ----
+
+fn compare(mut v: ui.View<Msg>, s: State, w: f32) {
+    if s.compared == 0 {
+        para(mut v, "none", if s.versions.len() == 0 { "No versions yet. Saving one keeps the script exactly as it is now, for good." } else { "Choose a version to see what changed since then." }, w, Look { color: MUTED })
+        return
+    }
+    let text = view_diff(s.diff)
+    txt(mut v, "h", "From version ${s.compared} to the draft", 20.0, HEAD, INK)
+    if s.diff.all({ d => d.change is .Same }) { para(mut v, "same", "Nothing has changed.", w, Look { color: MUTED }); return }
+    let lines = text.split("\n")
+    v.col("diff", ui.Box { pad: ui.Insets { top: 10.0 } }) { mut v =>
+        for i in 0..std.num.min(lines.len(), 1200) {
+            let l = lines[i].clone()
+            let add = l.starts_with("+")
+            let cut = l.starts_with("-")
+            let st = v.style(ui.Style { bg: if add { .Some(rgb(0x12303A)) } else if cut { .Some(rgb(0x3A1626)) } else { .None }, pad: ui.Insets.xy(8.0, 1.0) })
+            v.row_ix(i, ui.Box { style: st }) { mut v => para(mut v, "t", l, w - 16.0, Look { size: 13.5, lh: 20.0, color: if add || cut { INK } else { DIM } }) }
+        }
+    }
+}
+
+fn compare_side(mut v: ui.View<Msg>, s: State, w: f32) {
+    heading(mut v, "h", "Save this version")
+    edit_box(mut v, s, "name", spot("version", ""), w, PLAIN, true, "A name, like First draft")
+    flow(mut v, "save", w, [("Save version", "main", Msg.Run(Job.NewVersion))])
+    heading(mut v, "h2", "Saved versions")
+    for j in 0..s.versions.len() {
+        let x = s.versions[s.versions.len() - 1 - j].clone()
+        let on = x.number == s.compared
+        let st = v.style(ui.Style { bg: .Some(rgb(if on { 0x2B2E38 } else { RAISED })), hover_bg: .Some(rgb(CONTROL)), radius: 4.0, pad: ui.Insets.all(9.0) })
+        v.col_at("v", j, ui.Box { gap: 4.0, style: st }) { mut v =>
+            v.on_click(Msg.Run(Job.Compare(x.number)))
+            fit(mut v, "n", "${x.number}  ${if x.name == "" { "No name" } else { x.name }}", w - 18.0, 16.0, HEAD, if on { YELLOW } else { INK })
+            label(mut v, "d", ago(x.created, s.now))
+            if on { flow(mut v, "ops", w - 18.0, [("Go back to this", "plain", Msg.Run(Job.Restore(x.number)))]) }
+        }
+    }
+    if s.compared > 0 { para(mut v, "p", "Going back first saves the draft as a new version, so nothing is lost.", w, Look { size: 12.0, lh: 17.0, color: MUTED }) }
+}
+
+// ---- characters ----
+
+fn cast(mut v: ui.View<Msg>, s: State, w: f32) {
+    if s.sheet_file.key == "" { para(mut v, "none", if s.cast.len() == 0 { "No characters yet." } else { "Choose a character on the right." }, w, Look { color: MUTED }); return }
+    edit_box(mut v, s, "name", spot("sheet.name", ""), w, Look { size: 28.0, lh: 34.0, face: HEAD }, false, "Name")
+    edit_box(mut v, s, "title", spot("sheet.title", ""), w, Look { color: 0xB9BAC1 }, false, "Who they are, in a line")
+    v.row("photos", ui.Box { pad: ui.Insets { top: 14.0, bottom: 4.0 } }) { mut v => photos(mut v, s, w) }
+    v.row("po", ui.Box { w: .Hug, pad: ui.Insets { bottom: 14.0 } }) { mut v => btn(mut v, "add", "Add photo", "plain", Msg.Run(Job.Photo)) }
+    label(mut v, "la", "Also called")
+    edit_box(mut v, s, "aliases", spot("sheet.aliases", ""), w, PLAIN, true, "Other names, with commas between them")
+    v.row("in", ui.Box { pad: ui.Insets { top: 12.0 } }) { mut v => edit_box(mut v, s, "intro", spot("sheet.intro", ""), w, PLAIN, false, "A few words to start with") }
+    for n in s.sheet.sections {
+        v.col("part ${n.id}", ui.Box { pad: ui.Insets { top: 20.0 }, gap: 4.0 }) { mut v =>
+            v.row("head", ui.Box { align: .Center }) { mut v =>
+                edit_box(mut v, s, "t", spot("part.title", n.id), w - 130.0, Look { size: 20.0, lh: 26.0, face: HEAD }, false, "Heading")
+                v.space()
+                btn(mut v, "up", "Up", "quiet", Msg.SheetDo { id: n.id.clone(), what: "up" })
+                btn(mut v, "x", "Delete", "quiet", Msg.SheetDo { id: n.id.clone(), what: "delete" })
+            }
+            edit_box(mut v, s, "b", spot("part.text", n.id), w, PLAIN, false, "Write here")
+        }
+    }
+    v.row("more", ui.Box { w: .Hug, pad: ui.Insets { top: 18.0 } }) { mut v => btn(mut v, "part", "Add section", "plain", Msg.SheetDo { id: "", what: "part" }) }
+}
+
+pub const PHOTO_H: f32 = 170.0
+
+fn photos(mut v: ui.View<Msg>, s: State, w: f32) {
+    let rows: Vec<Vec<u64>> = [[]]
+    let x: f32 = 0.0
+    let ws: Vec<f32> = []
+    for i in 0..s.sheet.photos.len() {
+        let pw: f32 = if s.shots.lookup("photo ${s.sheet.photos[i].file}") is .Some(p) { std.num.clamp(PHOTO_H * p.w.to_f32() / p.h.to_f32(), 60.0, w) } else { PHOTO_H }
+        ws.push(pw)
+        if x > 0.0 && x + pw > w { rows.push([]); x = 0.0 }
+        let r = rows.len() - 1
+        rows[r].push(i)
+        x += pw + 10.0
+    }
+    v.col("grid", ui.Box { gap: 14.0 }) { mut v =>
+        for r in 0..rows.len() { v.row_ix(r, ui.Box { gap: 10.0 }) { mut v =>
+            for i in rows[r] {
+                v.col_at("p", i, ui.Box { w: .Fixed(ws[i]), gap: 3.0 }) { mut v =>
+                    if s.shots.lookup("photo ${s.sheet.photos[i].file}") is .Some(p) { v.image("img", ui.Size { w: ws[i], h: ws[i] * p.h.to_f32() / p.w.to_f32() }, p.id) }
+                    else {
+                        let st = v.style(ui.Style { bg: .Some(rgb(RAISED)), radius: 4.0 })
+                        v.row("wait", ui.Box { w: .Fixed(ws[i]), h: .Fixed(PHOTO_H), align: .Center, justify: .Center, style: st }) { mut v => label(mut v, "l", "Opening") }
+                    }
+                    edit_box(mut v, s, "cap", Spot { name: "photo.caption", id: "", n: i }, ws[i], Look { size: 12.0, lh: 16.0, color: MUTED }, false, "Caption")
+                    if s.on.contains("photos") {
+                        v.row("ops", ui.Box { w: .Hug }) { mut v =>
+                            btn(mut v, "f", "First", "quiet", Msg.SheetDo { id: "$i", what: "first" })
+                            btn(mut v, "x", "Remove", "quiet", Msg.SheetDo { id: "$i", what: "drop-photo" })
+                        }
+                    }
+                }
+            }
+        } }
+    }
+}
+
+fn cast_side(mut v: ui.View<Msg>, s: State, w: f32) {
+    heading(mut v, "h", "Characters")
+    let all: Vec<(str, str, Msg)> = []
+    for c in s.cast { all.push((c.name.clone(), if "@${c.id}" == s.sheet_file.key { "on" } else { "plain" }, Msg.Open("@${c.id}"))) }
+    all.push(("+ New", "quiet", Msg.Ask("new character")))
+    flow(mut v, "all", w, all)
+    if s.sheet_file.key == "" { return }
+    flow(mut v, "arrange", w, [("Arrange photos", if s.on.contains("photos") { "on" } else { "plain" }, Msg.Toggle("photos"))])
+    if s.story_file.key != "" {
+        heading(mut v, "h2", "Appears in")
+        label(mut v, "l", s.story.name)
+        let ns = s.story.numbers()
+        let bs: Vec<(str, str, Msg)> = []
+        for i in beats_with(s.story, s.sheet) { if bs.len() < 60 { bs.push((ns[i].clone(), "plain", Msg.Jump { doc: s.story_file.key.clone(), id: s.story.beats[i].id.clone() })) } }
+        let n = beats_with(s.story, s.sheet).len()
+        txt(mut v, "n", "$n beats${if n > 60 { ", the first 60 shown" } else { "" }}", 13.0, TALK, INK)
+        flow(mut v, "beats", w, bs)
+        if s.script_file.key != "" {
+            let qs = panels_with(s.script, s.sheet)
+            txt(mut v, "m", "${qs.len()} panels in ${s.script.name}${if qs.len() > 60 { ", the first 60 shown" } else { "" }}", 13.0, TALK, INK)
+            let ps: Vec<(str, str, Msg)> = []
+            for i in qs { if ps.len() < 60 { ps.push((panel_label(s.script, i), "plain", Msg.Jump { doc: s.script_file.key.clone(), id: s.script.panels[i].id.clone() })) } }
+            flow(mut v, "panels", w, ps)
+        }
+    }
+}
+
+// ---- find and settings ----
+
+fn find(mut v: ui.View<Msg>, s: State, w: f32) {
+    let cw = std.num.min(w, 820.0)
+    edit_box(mut v, s, "q", spot("find", ""), cw, Look { size: 17.0, lh: 26.0 }, true, "Look for words in every story, script and character, then press Enter")
+    v.col("hits", ui.Box { w: .Fixed(cw), pad: ui.Insets { top: 14.0 }, gap: 2.0 }) { mut v =>
+        for i in 0..std.num.min(s.hits.len(), 200) {
+            let x = s.hits[i].clone()
+            let st = v.style(ui.Style { hover_bg: .Some(rgb(RAISED)), radius: 4.0, pad: ui.Insets.xy(8.0, 7.0) })
+            v.row_ix(i, ui.Box { style: st }) { mut v =>
+                v.on_click(Msg.Jump { doc: x.doc.clone(), id: x.id.clone() })
+                v.row("at", ui.Box { w: .Fixed(70.0) }) { mut v => fit(mut v, "n", x.at, 64.0, 16.0, HEAD, YELLOW) }
+                v.col("t", ui.Box { w: .Fixed(cw - 90.0) }) { mut v =>
+                    fit(mut v, "x", x.text.replace("\n", "  "), cw - 90.0, 14.0, TALK, INK)
+                    label(mut v, "d", x.doc)
+                }
+            }
+        }
+        if s.hits.len() > 200 { label(mut v, "more", "The first 200 of ${s.hits.len()}") }
+    }
+}
+
+fn settings(mut v: ui.View<Msg>, s: State, w: f32) {
+    let cw = std.num.min(w, 780.0)
+    let quiet = Look { size: 13.0, lh: 19.0, color: MUTED }
+    v.col("set", ui.Box { w: .Fixed(cw), gap: 9.0 }) { mut v =>
+        heading(mut v, "h1", "Where everything is kept")
+        fit(mut v, "root", s.root, cw, 14.0, MONO, INK)
+        flow(mut v, "f", cw, [("Open folder", "plain", Msg.Run(Job.Reveal)), ("Use another folder", "plain", Msg.Run(Job.ChooseData))])
+        v.row("g1", ui.Box { h: .Fixed(10.0) }) { mut _v => {} }
+        heading(mut v, "h2", "Check my work")
+        let bad: u64 = 0
+        for i in s.issues { if i.level == "error" { bad += 1 } }
+        para(mut v, "sum", if s.issues.len() == 0 { "Nothing to report." } else { "Problems: $bad. Worth a look: ${s.issues.len() - bad}." }, cw, quiet)
+        for i in 0..std.num.min(s.issues.len(), 40) {
+            let x = s.issues[i].clone()
+            v.row_at("is", i, ui.Box { gap: 10.0 }) { mut v =>
+                v.on_click(Msg.Open(x.doc.clone()))
+                v.row("a", ui.Box { w: .Fixed(260.0) }) { mut v => fit(mut v, "d", "${x.doc}, ${x.at}", 254.0, 13.0, TALK, if x.level == "error" { MAGENTA } else { INK }) }
+                fit(mut v, "t", x.text, cw - 280.0, 13.0, TALK, MUTED)
+            }
+        }
+        flow(mut v, "check", cw, [("Check again", "plain", Msg.Run(Job.Check))])
+        v.row("g2", ui.Box { h: .Fixed(10.0) }) { mut _v => {} }
+        heading(mut v, "h3", "Backups of ${s.story.name}")
+        para(mut v, "bp", "A copy is kept before changes, at most every ten minutes, and the first copy of each day is never thrown away. Putting one back is itself backed up first.", cw, quiet)
+        let bs: Vec<(str, str, Msg)> = []
+        for j in 0..std.num.min(s.old_backups.len(), 18) { let b = s.old_backups[s.old_backups.len() - 1 - j].clone(); bs.push((ago(b, s.now), "plain", Msg.Ask("restore $b"))) }
+        if bs.len() == 0 { label(mut v, "nb", "None yet") } else { flow(mut v, "bk", cw, bs) }
+        v.row("g3", ui.Box { h: .Fixed(10.0) }) { mut _v => {} }
+        heading(mut v, "h4", "Work with an agent")
+        para(mut v, "ap", "comic.exe, next to this program, does everything the window does. An agent can run it, or use it as an MCP server on this computer. It never opens a network connection. Changes show up here within a second, and what you are typing is kept.", cw, quiet)
+        flow(mut v, "ag", cw, [("Copy MCP settings", "plain", Msg.Run(Job.CopyAgent("mcp"))), ("Copy command", "plain", Msg.Run(Job.CopyAgent("cli")))])
+        v.row("g4", ui.Box { h: .Fixed(10.0) }) { mut _v => {} }
+        heading(mut v, "h5", "Keys")
+        v.col("keys", ui.Box {}) { mut v => for l in ["Ctrl+N  new beat or panel", "Ctrl+Enter  new beat or panel while typing", "Tab  from action to dialogue to the next beat", "Alt+Up, Alt+Down  move a beat or panel", "Ctrl+Page Up, Ctrl+Page Down  turn the page", "Ctrl+Z, Ctrl+Y  undo, redo", "Ctrl+F  find", "Ctrl+E  Human or Agent view"] { v.row("k $l", ui.Box { h: .Fixed(19.0) }) { mut v => txt(mut v, "t", l, 13.0, TALK, MUTED) } } }
+    }
+}
+
+// ---- small questions ----
+
+fn ask(mut v: ui.View<Msg>, s: State, win: ui.Size) {
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)) })
+    let card = v.style(ui.Style { bg: .Some(rgb(SIDE)), radius: 8.0, border_w: 1.0, border: .Some(rgb(EDGE)), pad: ui.Insets.all(24.0) })
+    let w: f32 = 420.0
+    // The library's own overlay style takes the keyboard away, so this is a plain layer that stops the mouse.
+    v.rect("shade", ui.Box { w: .Fixed(win.w), h: .Fixed(win.h), style: shade })
+    v.on_input({ move ev => if ev.kind is .Down { button: _, clicks: _ } || ev.kind is .Wheel { dx: _, dy: _, precise: _ } { ui.Reply.Take } else { ui.Reply.Pass } })
+    v.col("ask", ui.Box { w: .Fixed(win.w), h: .Fixed(win.h), align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(w + 48.0), gap: 12.0, style: card }) { mut v =>
+            if s.ask.starts_with("new") {
+                txt(mut v, "h", if s.ask == "new story" { "New story" } else if s.ask == "new script" { "New script" } else { "New character" }, 24.0, HEAD, INK)
+                edit_box(mut v, s, "name", spot("new", ""), w, Look { size: 16.0, lh: 24.0 }, true, "Name")
+                let file = s.local.lookup("file") ?? ""
+                if s.ask == "new story" { para(mut v, "p", if file == "" { "Start empty, or load a beat script in Markdown." } else { "From $file" }, w, Look { size: 13.0, lh: 19.0, color: MUTED }) }
+                if s.ask == "new script" { para(mut v, "p", if file == "" { "Made from the beats: one panel each, five to a page. Or load a Superscript .sup file." } else { "From $file" }, w, Look { size: 13.0, lh: 19.0, color: MUTED }) }
+                if s.ask == "new character" { para(mut v, "p", if file == "" { "Start empty, or load a character sheet in Markdown." } else { "From $file" }, w, Look { size: 13.0, lh: 19.0, color: MUTED }) }
+                v.row("b", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                    btn(mut v, "go", "Create", "main", Msg.Run(Job.Create))
+                    btn(mut v, "file", "Load a file", "plain", Msg.Run(Job.ChooseFile))
+                    btn(mut v, "no", "Cancel", "quiet", Msg.Ask(""))
+                }
+            } else if s.ask.starts_with("restore ") {
+                let b: str = s.ask[8..].clone()
+                txt(mut v, "h", "Go back to this backup?", 24.0, HEAD, INK)
+                para(mut v, "p", "${s.story.name} returns to how it was ${ago(b, s.now)}. How it is now is backed up first.", w, Look { color: 0xB9BAC1 })
+                v.row("b", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                    btn(mut v, "go", "Go back", "main", Msg.Run(Job.RestoreBackup(b.clone())))
+                    btn(mut v, "no", "Cancel", "quiet", Msg.Ask(""))
+                }
+            } else {
+                txt(mut v, "h", "Export", 24.0, HEAD, INK)
+                let what: Vec<(str, str, Msg)> = []
+                if s.screen is .Beats { what = [("Markdown", "plain", Msg.Run(Job.Export("md"))), ("PDF", "plain", Msg.Run(Job.Export("pdf")))] }
+                else if s.screen is .Cast { what = [("Markdown", "plain", Msg.Run(Job.Export("md")))] }
+                else { what = [("Finished pages, PDF", "main", Msg.Run(Job.Export("pages"))), ("This page, PNG", "plain", Msg.Run(Job.Export("png"))), ("Every page, PNG", "plain", Msg.Run(Job.Export("all png"))), ("Script, PDF", "plain", Msg.Run(Job.Export("pdf"))), ("Script, Markdown", "plain", Msg.Run(Job.Export("md"))), ("Superscript, .sup", "plain", Msg.Run(Job.Export("sup")))] }
+                flow(mut v, "w", w, what)
+                btn(mut v, "no", "Cancel", "quiet", Msg.Ask(""))
+            }
+        }
+    }
+}

@@ -1,0 +1,474 @@
+namespace comic
+
+// What the window knows and how it changes. Nothing here draws or touches the disk: work that needs the
+// disk, a dialog or the clipboard is put in `todo` and done by the loop in window.blood.
+
+@derive(Copy, Eq)
+pub enum Screen { Beats, Script, Boards, Read, Remarks, Compare, Cast, Find, Settings }
+
+/// Which open document something belongs to.
+@derive(Copy, Eq)
+pub enum Kind { Story, Script, Sheet, Local }
+
+/// Names one editable text: a field of the thing called `id`. `n` tells lines and photos apart.
+pub struct Spot { name: str = "", id: str = "", n: u64 = 0 }
+
+/// The one text being edited. Its text is kept as typed until the edit ends.
+pub struct Ed { spot: Spot = Spot {}, text: str = "", anchor: u64 = 0, caret: u64 = 0, drag: bool = false }
+
+pub enum EdOp {
+    Caret { at: u64, extend: bool, drag: bool }
+    Up
+    Insert { text: str }
+    Delete { from: u64, to: u64 }
+    All
+    Copy
+    Cut
+    Paste
+    Enter { ctrl: bool }
+    Tab
+    Leave
+}
+
+/// An open document. `base` is its text as last read or written, `stamp` the file's time then.
+pub struct Open { key: str = "", base: str = "", stamp: i64 = 0, dirty: bool = false }
+
+pub struct Step { kind: Kind, key: str, tag: str, tick: u64, before: str, after: str }
+
+/// A drawn page or a loaded photo in the window. `sig` is what it was drawn from.
+pub struct Shot { sig: u64, rev: u64, w: u64, h: u64, id: ui.ImageId }
+
+pub enum Drag { None, Line { k: u64, dx: f64, dy: f64 }, Tip { k: u64 }, Pan { x: f64, y: f64 }, Pencil }
+
+pub struct Item { key: str, name: str }
+pub struct Saved_Version { number: u64, name: str, created: str }
+
+pub enum Job {
+    Load(str)
+    Save
+    Sync
+    Copy(str)
+    CopyAgent(str)
+    Paste
+    Undo
+    Redo
+    Picture
+    Photo
+    Export(str)
+    NewVersion
+    Compare(u64)
+    Restore(u64)
+    RestoreBackup(str)
+    Create
+    ChooseData
+    ChooseFile
+    Search
+    Check
+    Reveal
+}
+
+pub enum Msg {
+    Edit { spot: Spot, op: EdOp }
+    Type(EdOp)
+    Go(Screen)
+    Agent(bool)
+    Open(str)
+    Jump { doc: str, id: str }
+    Section(str)
+    Beat(str)
+    BeatDo(str)
+    Cast(str)
+    Page(str)
+    PageDo(str)
+    Panel(str)
+    PanelDo(str)
+    Grid { grid: str, rh: str }
+    Gutter { color: str, all: bool }
+    Line(u64)
+    LineDo(str)
+    Size(u64)
+    Zoom(i64)
+    Pointer { x: f64, y: f64, w: f64, clicks: u64, phase: u8 }
+    Wheel { up: bool }
+    RemarkDo { id: str, what: str }
+    SheetDo { id: str, what: str }
+    Ask(str)
+    Run(Job)
+    Toggle(str)
+    From(u64)
+    Tick
+}
+
+pub struct State {
+    root: str = ""
+    fonts: Option<Fonts> = .None
+    stories: Vec<Item> = []
+    scripts: Vec<Item> = []
+    cast: Vec<Character> = []
+    screen: Screen = Screen.Beats
+    agent: bool = false
+    agent_text: str = ""
+    agent_command: str = ""
+    story: Story = Story { id: "" }
+    script: Script = Script { id: "", story: "" }
+    sheet: Character = Character { id: "" }
+    story_file: Open = Open {}
+    script_file: Open = Open {}
+    sheet_file: Open = Open {}
+    section: str = ""
+    beat: str = ""
+    page: str = ""
+    panel: str = ""
+    line: Option<u64> = .None
+    ed: Ed = Ed {}
+    local: Map<str, str> = Map.new()
+    on: Set<str> = Set.new()
+    undo: Vec<Step> = []
+    redo: Vec<Step> = []
+    /// Goes up with every change, so views know when to look again.
+    rev: u64 = 0
+    tick: u64 = 0
+    changed_at: u64 = 0
+    todo: Vec<Job> = []
+    note: str = ""
+    bad: bool = false
+    shots: Map<str, Shot> = Map.new()
+    pics: Map<str, image.Image> = Map.new()
+    drag: Drag = Drag.None
+    drag_id: u64 = 0
+    ask: str = ""
+    versions: Vec<Saved_Version> = []
+    old_backups: Vec<str> = []
+    compared: u64 = 0
+    diff: Vec<DiffLine> = []
+    hits: Vec<Hit> = []
+    issues: Vec<Issue> = []
+    from: u64 = 0
+    seed: u64 = 1
+    /// Seconds since 1970, for saying how long ago something was kept.
+    now: i64 = 0
+    /// What the lists and the agent text were last made from.
+    cast_stamp: i64 = 0
+    agent_rev: u64 = 0
+}
+
+pub fn State.say(mut s: State, text: str) { s.note = text.clone(); s.bad = false }
+pub fn State.warn(mut s: State, text: str) { s.note = text.clone(); s.bad = true }
+
+// ---- documents as text, for saving, merging and undo ----
+
+pub fn State.text_of(s: State, k: Kind) -> str {
+    match k { .Story => std.json.encode(s.story), .Script => std.json.encode(s.script), .Sheet => std.json.encode(s.sheet), .Local => "" }
+}
+
+pub fn State.file(s: State, k: Kind) -> Open {
+    match k { .Story => s.story_file.clone(), .Script => s.script_file.clone(), .Sheet => s.sheet_file.clone(), .Local => Open {} }
+}
+
+pub fn State.set_file(mut s: State, k: Kind, f: Open) {
+    match k { .Story => s.story_file = f.clone(), .Script => s.script_file = f.clone(), .Sheet => s.sheet_file = f.clone(), .Local => {} }
+}
+
+/// Replaces a document by `text`. The text being typed stays as it is, unless its field changed underneath.
+pub fn State.put_doc(mut s: State, k: Kind, text: str) -> bool {
+    let was = s.value(s.ed.spot)
+    match k {
+        .Story => { let d: Result<Story, std.json.Bad> = try std.json.decode(text); let .Some(x) = d.ok() else { return false }; s.story = x }
+        .Script => { let d: Result<Script, std.json.Bad> = try std.json.decode(text); let .Some(x) = d.ok() else { return false }; s.script = x }
+        .Sheet => { let d: Result<Character, std.json.Bad> = try std.json.decode(text); let .Some(x) = d.ok() else { return false }; s.sheet = x }
+        .Local => return false
+    }
+    if s.ed.spot.name != "" {
+        let now = s.value(s.ed.spot)
+        if now != was {
+            s.ed.text = now.clone()
+            s.ed.caret = now.floor_char_boundary(std.num.min(s.ed.caret, now.len()))
+            s.ed.anchor = s.ed.caret
+        }
+    }
+    s.settle()
+    s.rev += 1
+    true
+}
+
+/// `mine`, edited from `base`, on top of `theirs`.
+pub fn rebase(base: str, mine: str, theirs: str) -> str {
+    let null = std.json.Value.Null
+    merge(std.json.Value.parse(base) ?? null.clone(), std.json.Value.parse(mine) ?? null.clone(), std.json.Value.parse(theirs) ?? null).value.encode()
+}
+
+/// Makes every selection point at something that exists.
+pub fn State.settle(mut s: State) {
+    if s.story.section_index(s.section) is .None { s.section = if s.story.beats.len() > 0 { s.story.beats[0].section.clone() } else if s.story.sections.len() > 0 { s.story.sections[0].id.clone() } else { "" } }
+    if s.story.beat_index(s.beat) is .None { s.beat = "" }
+    if s.script.panel_index(s.panel) is .Some(i) { s.page = s.script.panels[i].page.clone() } else { s.panel = ""; s.line = .None }
+    if s.script.page_index(s.page) is .None { s.page = if s.script.pages.len() > 0 { s.script.pages[0].id.clone() } else { "" } }
+    if s.line is .Some(k) {
+        let n: u64 = if s.script.panel_index(s.panel) is .Some(i) { s.script.panels[i].lines.len() } else { 0 }
+        if k >= n { s.line = .None }
+    }
+}
+
+/// Records a change to `k` for undo and saving. Typing in one place becomes one step.
+pub fn State.mark(mut s: State, k: Kind, before: str, tag: str) {
+    let after = s.text_of(k)
+    if after == before { return }
+    s.rev += 1
+    s.changed_at = s.tick
+    let f = s.file(k)
+    f.dirty = true
+    s.set_file(k, f)
+    s.redo.clear()
+    let n = s.undo.len()
+    if tag != "" && n > 0 && s.undo[n - 1].tag == tag && s.undo[n - 1].key == f.key && s.tick - s.undo[n - 1].tick < 4 {
+        s.undo[n - 1].after = move after
+        s.undo[n - 1].tick = s.tick
+        return
+    }
+    s.undo.push(Step { kind: k, key: f.key.clone(), tag: tag.clone(), tick: s.tick, before: before.clone(), after: move after })
+    if s.undo.len() > 120 { let _ = (try s.undo.remove(0)).ok() }
+}
+
+/// Takes one step back or forward by merging the opposite change into what is there now.
+pub fn State.step(mut s: State, back: bool) {
+    let last = if back { (try s.undo.pop()).ok() } else { (try s.redo.pop()).ok() }
+    let .Some(t) = last else { s.say(if back { "Nothing to undo" } else { "Nothing to redo" }); return }
+    if s.file(t.kind).key != t.key {
+        // The change was in a document that is not open: open it first, then ask again.
+        if back { s.undo.push(t.clone()) } else { s.redo.push(t.clone()) }
+        s.todo.push(Job.Load(t.key.clone()))
+        s.say("Opened the place of that change. Press again to ${if back { "undo" } else { "redo" }} it.")
+        return
+    }
+    let now = s.text_of(t.kind)
+    let to = if back { rebase(t.after, t.before, now) } else { rebase(t.before, t.after, now) }
+    if !s.put_doc(t.kind, to) { s.warn("That change could not be undone"); return }
+    let f = s.file(t.kind)
+    f.dirty = true
+    s.set_file(t.kind, f)
+    s.changed_at = s.tick
+    let t2 = t.clone()
+    t2.tag = ""
+    if back { s.redo.push(move t2) } else { s.undo.push(move t2) }
+    s.say(if back { "Undone" } else { "Redone" })
+}
+
+pub fn State.ids(mut s: State) -> Ids {
+    s.seed = s.seed * 31 % 0xFFFFFFFFFFF + s.tick * 7919 + s.rev + 1
+    Ids { state: s.seed }
+}
+
+// ---- editable texts ----
+
+pub fn spot(name: str, id: str) -> Spot { Spot { name: name.clone(), id: id.clone() } }
+
+pub fn Spot.kind(p: Spot) -> Kind {
+    if p.name.starts_with("story.") || p.name.starts_with("section.") || p.name.starts_with("beat.") { return .Story }
+    if p.name.starts_with("script.") || p.name.starts_with("page.") || p.name.starts_with("panel.") || p.name.starts_with("line.") || p.name.starts_with("remark.") { return .Script }
+    if p.name.starts_with("sheet.") || p.name.starts_with("part.") || p.name.starts_with("photo.") { return .Sheet }
+    .Local
+}
+
+pub fn same_spot(a: Spot, b: Spot) -> bool { a.name == b.name && a.id == b.id && a.n == b.n }
+
+/// The fields that take more than one line.
+pub fn Spot.long(p: Spot) -> bool {
+    let all: Vec<str> = ["story.intro", "beat.action", "beat.lines", "beat.notes", "panel.text", "panel.lines", "page.lead", "line.text", "remark.text", "remark.reply", "sheet.intro", "part.text"]
+    all.contains(p.name)
+}
+
+/// The text a spot stands for, read from the documents.
+pub fn State.value(s: State, p: Spot) -> str {
+    match p.kind() {
+        .Local => return s.local.lookup(p.name) ?? ""
+        .Story => {
+            if p.name == "story.name" { return s.story.name.clone() }
+            if p.name == "story.title" { return s.story.title.clone() }
+            if p.name == "story.status" { return s.story.status.clone() }
+            if p.name == "story.intro" { return s.story.intro.clone() }
+            if p.name == "section.title" { if s.story.section_index(p.id) is .Some(i) { return s.story.sections[i].title.clone() } }
+            let .Some(i) = s.story.beat_index(p.id) else { return "" }
+            if p.name == "beat.action" { return s.story.beats[i].action.clone() }
+            if p.name == "beat.lines" { return show_lines(s.story.beats[i].lines) }
+            s.story.beats[i].notes.clone()
+        }
+        .Script => {
+            if p.name == "script.name" { return s.script.name.clone() }
+            if p.name == "script.title" { return s.script.title.clone() }
+            if p.name.starts_with("page.") {
+                let .Some(i) = s.script.page_index(p.id) else { return "" }
+                if p.name == "page.title" { return s.script.pages[i].title.clone() }
+                if p.name == "page.lead" { return s.script.pages[i].lead.clone() }
+                if p.name == "page.grid" { return s.script.pages[i].grid.clone() }
+                return s.script.pages[i].rh.clone()
+            }
+            if p.name.starts_with("remark.") {
+                let .Some(i) = s.script.remarks.find_index({ r => r.id == p.id }) else { return "" }
+                return if p.name == "remark.text" { s.script.remarks[i].text.clone() } else { s.script.remarks[i].reply.clone() }
+            }
+            let .Some(i) = s.script.panel_index(p.id) else { return "" }
+            if p.name == "panel.text" { return s.script.panels[i].text.clone() }
+            if p.name == "panel.shot" { return s.script.panels[i].shot.clone() }
+            if p.name == "panel.lines" { return show_lines(s.script.panels[i].lines) }
+            if p.n >= s.script.panels[i].lines.len() { return "" }
+            if p.name == "line.text" { return s.script.panels[i].lines[p.n].text.clone() }
+            let l = s.script.panels[i].lines[p.n].clone()
+            if l.mod == "" { l.who.clone() } else { "${l.who} (${l.mod})" }
+        }
+        .Sheet => {
+            if p.name == "sheet.name" { return s.sheet.name.clone() }
+            if p.name == "sheet.title" { return s.sheet.title.clone() }
+            if p.name == "sheet.intro" { return s.sheet.intro.clone() }
+            if p.name == "sheet.aliases" { return std.text.join(s.sheet.aliases, ", ") }
+            if p.name == "photo.caption" { return if p.n < s.sheet.photos.len() { s.sheet.photos[p.n].caption.clone() } else { "" } }
+            let .Some(i) = s.sheet.sections.find_index({ x => x.id == p.id }) else { return "" }
+            if p.name == "part.title" { s.sheet.sections[i].title.clone() } else { s.sheet.sections[i].text.clone() }
+        }
+    }
+}
+
+/// Puts typed text where the spot points.
+pub fn State.set_value(mut s: State, p: Spot, text: str) {
+    let t = text.clone()
+    match p.kind() {
+        .Local => { s.local.insert(p.name.clone(), move t); s.rev += 1; return }
+        .Story => {
+            let before = s.text_of(.Story)
+            if p.name == "story.name" { s.story.name = move t }
+            else if p.name == "story.title" { s.story.title = move t }
+            else if p.name == "story.status" { s.story.status = move t }
+            else if p.name == "story.intro" { s.story.intro = move t }
+            else if p.name == "section.title" { if s.story.section_index(p.id) is .Some(i) { s.story.sections[i].title = move t } }
+            else if s.story.beat_index(p.id) is .Some(i) {
+                if p.name == "beat.action" { s.story.beats[i].action = move t }
+                else if p.name == "beat.lines" { let l = reline(s.story.beats[i].lines, t); s.story.beats[i].lines = move l }
+                else { s.story.beats[i].notes = move t }
+            }
+            s.mark(.Story, before, tag_of(p))
+        }
+        .Script => {
+            let before = s.text_of(.Script)
+            if p.name == "script.name" { s.script.name = move t }
+            else if p.name == "script.title" { s.script.title = move t }
+            else if p.name.starts_with("page.") {
+                if s.script.page_index(p.id) is .Some(i) {
+                    if p.name == "page.title" { s.script.pages[i].title = move t }
+                    else if p.name == "page.lead" { s.script.pages[i].lead = move t }
+                    else if p.name == "page.grid" { s.script.pages[i].grid = move t }
+                    else { s.script.pages[i].rh = move t }
+                }
+            }
+            else if p.name.starts_with("remark.") {
+                if s.script.remarks.find_index({ r => r.id == p.id }) is .Some(i) {
+                    if p.name == "remark.text" { s.script.remarks[i].text = move t } else { s.script.remarks[i].reply = move t }
+                }
+            }
+            else if s.script.panel_index(p.id) is .Some(i) {
+                if p.name == "panel.text" { s.script.panels[i].text = move t }
+                else if p.name == "panel.shot" { s.script.panels[i].shot = move t }
+                else if p.name == "panel.lines" { let l = reline(s.script.panels[i].lines, t); s.script.panels[i].lines = move l }
+                else if p.n < s.script.panels[i].lines.len() {
+                    if p.name == "line.text" { s.script.panels[i].lines[p.n].text = move t }
+                    else {
+                        // The same rule as typing `WHO (mod): words` in the dialogue box.
+                        let l = parse_line("$t: x")
+                        s.script.panels[i].lines[p.n].who = if l.text == "x" { l.who.clone() } else { move t }
+                        s.script.panels[i].lines[p.n].mod = if l.text == "x" { l.mod.clone() } else { "" }
+                    }
+                }
+            }
+            s.mark(.Script, before, tag_of(p))
+        }
+        .Sheet => {
+            let before = s.text_of(.Sheet)
+            if p.name == "sheet.name" { s.sheet.name = move t }
+            else if p.name == "sheet.title" { s.sheet.title = move t }
+            else if p.name == "sheet.intro" { s.sheet.intro = move t }
+            else if p.name == "sheet.aliases" {
+                let out: Vec<str> = []
+                for a in t.split(",") { let one = a.clone(); if one.trim() != "" { out.push(one.trim().clone()) } }
+                s.sheet.aliases = move out
+            }
+            else if p.name == "photo.caption" { if p.n < s.sheet.photos.len() { s.sheet.photos[p.n].caption = move t } }
+            else if s.sheet.sections.find_index({ x => x.id == p.id }) is .Some(i) {
+                if p.name == "part.title" { s.sheet.sections[i].title = move t } else { s.sheet.sections[i].text = move t }
+            }
+            s.mark(.Sheet, before, tag_of(p))
+        }
+    }
+}
+
+fn tag_of(p: Spot) -> str { "${p.name} ${p.id} ${p.n}" }
+
+// ---- typing ----
+
+/// Starts editing a spot, with the caret at the end.
+pub fn State.edit(mut s: State, p: Spot) {
+    let t = s.value(p)
+    s.ed = Ed { spot: p.clone(), anchor: t.len(), caret: t.len(), text: move t }
+}
+
+/// Ends the edit. The document already holds the text.
+pub fn State.leave(mut s: State) { s.ed = Ed {} }
+
+pub fn Ed.lo(e: Ed) -> u64 { std.num.min(e.anchor, e.caret) }
+pub fn Ed.hi(e: Ed) -> u64 { std.num.max(e.anchor, e.caret) }
+
+/// Replaces `from..to` by `text`, in the editor and in the document.
+pub fn State.splice(mut s: State, from: u64, to: u64, text: str) {
+    let t = if s.ed.spot.long() { text.replace("\r\n", "\n") } else { text.replace("\r\n", " ").replace("\n", " ") }
+    let a: str = s.ed.text[0..from].clone()
+    let b: str = s.ed.text[to..].clone()
+    s.ed.text = "$a$t$b"
+    s.ed.caret = from + t.len()
+    s.ed.anchor = s.ed.caret
+    let p = s.ed.spot.clone()
+    let all = s.ed.text.clone()
+    s.set_value(p, all)
+}
+
+/// What a key or click does to the text being edited. Returns the spot to edit next, for Tab and Enter.
+pub fn State.type_op(mut s: State, op: EdOp) {
+    if s.ed.spot.name == "" { return }
+    let lo = s.ed.lo()
+    let hi = s.ed.hi()
+    match op {
+        .Caret { at, extend, drag } => {
+            s.ed.caret = std.num.min(at, s.ed.text.len())
+            if !extend { s.ed.anchor = s.ed.caret }
+            s.ed.drag = drag
+        }
+        .Up => s.ed.drag = false
+        .Insert { text } => s.splice(lo, hi, text)
+        .Delete { from, to } => s.splice(from, to, "")
+        .All => { s.ed.anchor = 0; s.ed.caret = s.ed.text.len() }
+        .Copy => { if hi > lo { s.todo.push(Job.Copy(s.ed.text[lo..hi].clone())) } }
+        .Cut => { if hi > lo { s.todo.push(Job.Copy(s.ed.text[lo..hi].clone())); s.splice(lo, hi, "") } }
+        .Paste => s.todo.push(Job.Paste)
+        .Enter { ctrl } => {
+            let p = s.ed.spot.clone()
+            if ctrl && p.name.starts_with("beat.") { s.beat = p.id.clone(); beat_do(mut s, "add"); return }
+            if ctrl && p.name.starts_with("panel.") { s.panel = p.id.clone(); panel_do(mut s, "add"); return }
+            if p.long() { s.splice(lo, hi, "\n"); return }
+            if p.name == "find" { s.todo.push(Job.Search); return }
+            if p.name == "new" { s.todo.push(Job.Create); return }
+            if p.name == "version" { s.todo.push(Job.NewVersion); return }
+            s.leave()
+        }
+        .Tab => {
+            let p = s.ed.spot.clone()
+            if p.name == "beat.action" { s.edit(spot("beat.lines", p.id)) }
+            else if p.name == "panel.text" { s.edit(spot("panel.lines", p.id)) }
+            else if p.name == "beat.lines" {
+                let i = (s.story.beat_index(p.id) ?? 0) + 1
+                if i < s.story.beats.len() { s.beat = s.story.beats[i].id.clone(); s.section = s.story.beats[i].section.clone(); s.edit(spot("beat.action", s.beat)) }
+            }
+            else if p.name == "panel.lines" {
+                let on = s.script.panels_of(s.page)
+                let k = on.find_index({ i => s.script.panels[i].id == p.id }) ?? 0
+                if k + 1 < on.len() { s.panel = s.script.panels[on[k + 1]].id.clone(); s.edit(spot("panel.text", s.panel)) }
+            }
+        }
+        .Leave => { s.leave(); s.ask = "" }
+    }
+}

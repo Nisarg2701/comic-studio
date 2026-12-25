@@ -2,6 +2,8 @@
 import os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
+import finish_exe
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 env = dict(os.environ)
 env["PATH"] += os.pathsep + r"C:\Program Files\LLVM\bin" + os.pathsep + os.path.expandvars(r"%LOCALAPPDATA%\Programs\Blood\bin")
@@ -27,6 +29,8 @@ report([run("tests", "test")])
 report([run("check", "check"), run("lint", "lint")])
 builds = [("command line", "comic.main", "dist/comic.exe")]
 if os.path.isdir(os.path.join(ROOT, "app")) and os.listdir(os.path.join(ROOT, "app")):
-    builds.append(("window", "comic.window", "dist/ComicStudio.exe"))
+    builds.append(("window", "comic.studio.main", "dist/ComicStudio.exe"))
 with ThreadPoolExecutor(2) as pool:
     report(pool.map(lambda b: run(b[0], "build", b[1], "-o", b[2]), builds))
+if len(builds) > 1:
+    finish_exe.finish(os.path.join(ROOT, "dist", "ComicStudio.exe"))

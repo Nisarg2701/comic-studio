@@ -245,7 +245,7 @@ pub fn reline(old: Vec<Line>, s: str) -> Vec<Line> {
         let l = fresh[i].clone()
         let from = old.find_index({ x => x.who == l.who && x.text == l.text }) ?? i
         let place: Option<Place> = .None
-        if from < old.len() && old[from].who == l.who { place = old[from].place.clone() }
+        if from < old.len() && (old[from].who == l.who || old.len() == fresh.len()) { place = old[from].place.clone() }
         out.push(Line { who: l.who.clone(), mod: l.mod.clone(), text: l.text.clone(), place: move place })
     }
     out

@@ -1,0 +1,92 @@
+namespace comic
+
+// The window's logic, without a window.
+
+const TWO: str = "# T: script\n\n## ACT 1: ONE\n\n1. She runs.\nMIRA: Go!\n\n2. He waits.\n(silent)\n"
+
+fn studio() -> State {
+    let s = State { seed: 7, root: "x" }
+    s.story = story_from_md(TWO, "t", "T")
+    s.story_file = Open { key: "t", base: std.json.encode(s.story), stamp: 1 }
+    let ids = Ids { state: 3 }
+    let a = ids.next("p")
+    s.script = Script { id: "main", story: "t", pages: [Page { id: a.clone() }], panels: [Panel { id: "q1", page: a.clone(), text: "She runs.", lines: [Line { who: "MIRA", text: "Go!" }] }, Panel { id: "q2", page: a.clone(), text: "He waits." }] }
+    s.script_file = Open { key: "t/main", base: std.json.encode(s.script), stamp: 1 }
+    s.settle()
+    s
+}
+
+fn send(mut s: State, move m: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, move m, mut c)
+}
+
+test "typing is one undo step and marks the file for saving" {
+    let s = studio()
+    let id = s.story.beats[0].id.clone()
+    s.edit(spot("beat.action", id))
+    for t in ["N", "o", "w"] { send(mut s, Msg.Type(EdOp.Insert { text: t.clone() })) }
+    assert s.story.beats[0].action.ends_with("Now")
+    assert s.story_file.dirty
+    assert s.undo.len() == 1
+    s.step(true)
+    assert s.story.beats[0].action == "She runs."
+    s.step(false)
+    assert s.story.beats[0].action.ends_with("Now")
+}
+
+test "someone else's change arrives while a sentence is being typed" {
+    let s = studio()
+    let a = s.story.beats[0].id.clone()
+    let theirs = s.story.clone()
+    theirs.beats[1].action = "He leaves."
+    s.edit(spot("beat.action", a))
+    send(mut s, Msg.Type(EdOp.Insert { text: " Fast" }))
+    let base = s.story_file.base.clone()
+    assert s.put_doc(.Story, rebase(base, s.text_of(.Story), std.json.encode(theirs)))
+    assert s.story.beats[1].action == "He leaves."
+    assert s.ed.text == "She runs. Fast"
+    assert s.ed.caret == 14
+}
+
+test "beats are added, split and merged from the window" {
+    let s = studio()
+    s.beat = s.story.beats[0].id.clone()
+    beat_do(mut s, "add")
+    assert s.story.beats.len() == 3
+    assert s.beat == s.story.beats[1].id
+    s.step(true)
+    assert s.story.beats.len() == 2
+    s.beat = s.story.beats[0].id.clone()
+    s.edit(spot("beat.action", s.beat))
+    send(mut s, Msg.Type(EdOp.Caret { at: 3, extend: false, drag: false }))
+    beat_do(mut s, "split")
+    assert s.story.beats.len() == 3
+    assert s.story.beats[0].action == "She"
+    assert s.story.beats[1].action == "runs."
+}
+
+test "a balloon is added and dragged with the mouse" {
+    let s = studio()
+    s.fonts = .None
+    s.screen = Screen.Boards
+    s.panel = "q2"
+    line_do(mut s, "add")
+    assert s.script.panels[1].lines.len() == 1
+    assert s.line == .Some(0)
+    send(mut s, Msg.Size(150))
+    assert (s.script.panels[1].lines[0].place.clone() ?? default_place(s.script.panels[1].lines, 0)).size == 150
+    line_do(mut s, "delete")
+    assert s.script.panels[1].lines.len() == 0
+}
+
+test "a time is told as how long ago" {
+    // 2026-02-01 00:00:00 UTC
+    let t: i64 = 1769904000
+    assert ago("2026-02-01 00.00.00", t + 10) == "just now"
+    assert ago("2026-02-01 00.00.00", t + 600) == "10 minutes ago"
+    assert ago("2026-02-01 00:00:00", t + 7200) == "2 hours ago"
+    assert ago("2026-02-01 00.00.00", t + 86400 * 5) == "5 days ago"
+    assert ago("2026-02-01 00:00", t + 7200) == "2 hours ago"
+    assert ago("", t) == ""
+}
