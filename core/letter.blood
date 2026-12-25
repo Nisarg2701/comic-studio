@@ -129,14 +129,13 @@ pub fn letters(lines: Vec<Line>, r: Cell, measure: (str, Face) -> f64) -> Vec<Le
         let joins: Option<u64> = .None
         if p.chain { if chain_target(lines, k) is .Some(j) { joins = at.lookup(j) } }
         at.insert(k, out.len())
-        if l.place is .None {
-            // Nobody has placed it yet: keep the whole balloon in the panel.
-            let nx = keep_in(x, rx + 24.0, r.x, r.w)
-            let ny = keep_in(y, ry + 24.0, r.y, r.h)
-            if tip is .Some(t) { tip = .Some((t.0 + nx - x, t.1 + ny - y)) }
-            x = nx
-            y = ny
-        }
+        // Placed by hand it may cross the gutter, but its words stay on the page. Otherwise it stays in the panel.
+        let room = if l.place is .None { r } else { Cell { x: 0.0, y: 0.0, w: PAGE_W, h: PAGE_H } }
+        let nx = keep_in(x, rx + 24.0, room.x, room.w)
+        let ny = keep_in(y, ry + 24.0, room.y, room.h)
+        if p.tail != "point" { if tip is .Some(t) { tip = .Some((t.0 + nx - x, t.1 + ny - y)) } }
+        x = nx
+        y = ny
         out.push(Letter { line: k, kind: .Balloon, glow: false, x, y, rx, ry, size, lead, rows, tip, joins })
     }
     out
@@ -151,7 +150,9 @@ pub fn chained_place(lines: Vec<Line>, k: u64, r: Cell, measure: (str, Face) -> 
     let .Some(a) = ls.find_index({ l => l.line == j }) else { return p }
     let .Some(b) = ls.find_index({ l => l.line == k }) else { return p }
     p.x = ((ls[a].x + ls[a].rx * 0.15 - r.x) / r.w * 1000.0).to_i64()
-    p.y = ((ls[a].y + (ls[a].ry + ls[b].ry) * 0.75 - r.y) / r.h * 1000.0).to_i64()
+    // Overlaps the bottom of the outline, but never the last row of words.
+    let words = ls[a].rows.len().to_f64() * ls[a].lead / 2.0
+    p.y = ((ls[a].y + words + ls[b].ry - r.y) / r.h * 1000.0 + 0.5).to_i64()
     p
 }
 

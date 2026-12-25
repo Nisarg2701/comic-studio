@@ -31,6 +31,6 @@ builds = [("command line", "comic.main", "dist/comic.exe")]
 if os.path.isdir(os.path.join(ROOT, "app")) and os.listdir(os.path.join(ROOT, "app")):
     builds.append(("window", "comic.studio.main", "dist/ComicStudio.exe"))
 with ThreadPoolExecutor(2) as pool:
-    report(pool.map(lambda b: run(b[0], "build", b[1], "-o", b[2]), builds))
+    report(pool.map(lambda b: run(b[0], "--frozen", "build", b[1], "-o", b[2]), builds))
 if len(builds) > 1:
     finish_exe.finish(os.path.join(ROOT, "dist", "ComicStudio.exe"))

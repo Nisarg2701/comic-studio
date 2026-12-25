@@ -37,4 +37,10 @@ test "balloons hold their words and chains tuck under" {
     let again = letters(lines, r, half)
     assert again[1].joins == .Some(0)
     assert again[1].y - again[0].y < again[1].ry + again[0].ry
+    let words = again[0].rows.len().to_f64() * again[0].lead / 2.0
+    assert again[1].y - again[1].ry > again[0].y + words - 2.0
+    lines[0].place = .Some(Place { x: 0, y: 0, size: 160 })
+    let edge = letters(lines, r, half)
+    assert edge[0].x - edge[0].rx > 0.0
+    assert edge[0].y - edge[0].ry > 0.0
 }

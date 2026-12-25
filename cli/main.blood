@@ -177,7 +177,8 @@ fn serve_mcp(data: str) needs { std.sys.Process, std.sys.Stdio } fails { Refused
     if data == "" { fail Refused { why: "no data folder: use comic --data FOLDER mcp, or choose one in the app" } }
     let r = std.io.StdinLineReader.new(std.io.Options { max_line_bytes: MAX_DOC })
     loop {
-        let line = r.next_line() catch { _ => fail Refused { why: "standard input broke off" } }
+        // Bytes that are not text get an answer like any other bad line; the server stays up.
+        let line = r.next_line() catch { std.Malformed { .. } => .Some("?"), _ => fail Refused { why: "standard input broke off" } }
         let .Some(l) = line else { return }
         if l.trim() == "" { continue }
         let a = mcp_answer(l, data)

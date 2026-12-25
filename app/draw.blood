@@ -15,9 +15,9 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
             rail(mut v, s)
             v.col("main", ui.Box { w: .Fixed(w), h: .Fill }) { mut v =>
                 top(mut v, s, w)
-                if s.root != "" { strip(mut v, s, w - 40.0) }
+                if !blank(s) { strip(mut v, s, w - 40.0) }
                 v.row("body", ui.Box { h: .Fill }) { mut v =>
-                    let side = !s.agent && s.root != "" && !(s.screen is .Find) && !(s.screen is .Settings) && !(s.screen is .Read)
+                    let side = !s.agent && !blank(s) && !(s.screen is .Find) && !(s.screen is .Settings) && !(s.screen is .Read)
                     let mw = if side { w - SIDE_W } else { w }
                     let pad = v.style(ui.Style { pad: ui.Insets { left: 20.0, top: 14.0, right: 20.0, bottom: 60.0 } })
                     v.scroll("scroll", ui.Box { w: .Fixed(mw), h: .Fill, gap: 0.0, style: pad }) { mut v => body(mut v, s, mw - 40.0, win.h - 54.0 - 34.0) }
@@ -121,7 +121,7 @@ fn top(mut v: ui.View<Msg>, s: State, w: f32) {
         let about = ""
         let page = s.script.page_index(s.page) ?? 0
         match s.screen {
-            .Beats => { title = s.story.name.clone(); about = "${s.story.beats.len()} beats, ${s.story.status}" }
+            .Beats => { title = s.story.name.clone(); about = if blank(s) { "" } else { "${s.story.beats.len()} beats, ${s.story.status}" } }
             .Script => { title = "Page ${page + 1} of ${s.script.pages.len()}"; about = s.script.name.clone() }
             .Boards => { title = if s.on.contains("spreads") { "All pages" } else { "Page ${page + 1} of ${s.script.pages.len()}" }; about = s.script.name.clone() }
             .Read => { title = "Table read"; about = "every spoken line, in order" }
@@ -137,7 +137,7 @@ fn top(mut v: ui.View<Msg>, s: State, w: f32) {
         v.space()
         fit(mut v, "note", s.note, w * 0.3, 13.0, TALK, if s.bad { MAGENTA } else { MUTED })
         if s.root != "" {
-            if s.screen is .Beats || s.screen is .Script || s.screen is .Boards || s.screen is .Cast { btn(mut v, "export", "Export", "plain", Msg.Ask("export")) }
+            if !blank(s) && (s.screen is .Beats || s.screen is .Script || s.screen is .Boards || s.screen is .Cast) { btn(mut v, "export", "Export", "plain", Msg.Ask("export")) }
             let seg = v.style(ui.Style { bg: .Some(rgb(RAIL)), radius: 6.0, pad: ui.Insets.all(3.0) })
             v.row("switch", ui.Box { w: .Hug, style: seg }) { mut v =>
                 btn(mut v, "human", "Human", if s.agent { "quiet" } else { "main" }, Msg.Agent(false))
@@ -184,9 +184,20 @@ fn strip(mut v: ui.View<Msg>, s: State, w: f32) {
     }
 }
 
+/// True where the beats would be, while there is no story yet.
+fn blank(s: State) -> bool { s.root == "" || (s.story_file.key == "" && s.screen is .Beats) }
+
 fn body(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
     if s.root == "" { welcome(mut v, s, w); return }
     if s.agent { agent(mut v, s, w); return }
+    if blank(s) {
+        v.col("first", ui.Box { gap: 14.0, pad: ui.Insets { top: 40.0 } }) { mut v =>
+            txt(mut v, "h", "Your first story", 34.0, HEAD, INK)
+            para(mut v, "p", "Begin with one beat, a single instant of the story, or load a beat script you have in Markdown.", 520.0, Look { size: 15.0, lh: 23.0, color: 0xB9BAC1 })
+            v.row("r", ui.Box { w: .Hug }) { mut v => btn(mut v, "new", "Start a story", "main", Msg.Ask("new story")) }
+        }
+        return
+    }
     match s.screen {
         .Beats => beats(mut v, s, w)
         .Script => script(mut v, s, w)
@@ -447,7 +458,7 @@ fn board(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
                 .Move => if s.drag is .None { ui.Reply.Pass } else { ui.Reply.Send(Msg.Pointer { x, y, w: pw, clicks: 0, phase: 1 }) }
                 .Up { button } => ui.Reply.Send(Msg.Pointer { x, y, w: pw, clicks: 0, phase: 2 })
                 .Cancel => ui.Reply.Send(Msg.Pointer { x, y, w: pw, clicks: 0, phase: 2 })
-                .Wheel { dx, dy, precise } => ui.Reply.Send(Msg.Wheel { up: dy > 0.0 })
+                .Wheel { dx, dy, precise } => ui.Reply.Send(Msg.Wheel { up: dy < 0.0 })
                 _ => ui.Reply.Pass
             }
         })

@@ -16,7 +16,7 @@ test "every command in the table does its work" {
         std.sys.Fs.make_dir_all("/in")?
         std.sys.write_text("/in/a.md", SMALL)?
         std.sys.write_text("/in/c.md", "# Mira: driver\n\nQuiet.\n\n## Role\n\nDrives.\n")?
-        std.sys.Fs.write("/in/p.png", [0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0])?
+        std.sys.Fs.write("/in/p.png", image.png_encode(image.Image { w: 1, h: 1, pixels: [200, 40, 40, 255] })?)?
         let s = got(call("story-new", [("name", "Tram"), ("file", "/in/a.md")])?, "doc")
         assert s == "tram"
         assert call("character-new", [("name", "Mira"), ("file", "/in/c.md")])?.contains("@mira")

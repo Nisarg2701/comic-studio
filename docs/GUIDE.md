@@ -1,0 +1,36 @@
+# Using Comic Studio
+
+Start `ComicStudio.exe`. The first time, choose a folder for your stories. Everything saves by itself about a second after you stop typing.
+
+## Beats
+Write what happens in the upper box and who speaks in the lower one: `MIRA: Hello?`, `SFX: BOOM`, `CAPTION: Later.` Tab moves on, Ctrl+Enter starts the next beat. On the right you can split at the cursor, merge, reorder, say who is present, and start an act or part. The strip at the top shows the pace: taller bars hold more words, blue is speech, pink is sound, yellow is where you are. Click a bar to go there.
+
+## Script
+**New script** makes one from the beats, one panel for each and five to a page, or loads a Superscript file. Move and split panels until the pages turn where you want. A line in pink warns of a crowded balloon (over 25 words) or panel (over 50).
+
+## Boards
+This is the finished page.
+- Click a panel, then **Add balloon**, and type.
+- Drag a balloon to place it. Drag the pink dot to aim its tail.
+- Use the slider for size, **No tail** for a plain bubble, **Join to last** to link two balloons.
+- **Choose picture** puts art in the panel. Drag it to move it and turn the wheel to zoom.
+- **Pencil** sketches in a panel.
+- Pick a panel layout, or type your own: `a a b / c c c`.
+- **All pages** shows the book as it opens, page 1 on the right.
+
+## Table read, Notes, Versions
+**Table read** lists every spoken line in order; click one to go to it. **Notes** are reminders on a page or panel, never lettered. **Versions** keeps the script exactly as it is under a name. Click a version to see what changed since. Going back to one saves the draft as a new version first.
+
+## Characters
+Text in sections, reference photos, and every beat and panel the character appears in.
+
+## Export
+Finished pages as PDF or PNG, the script as PDF, Markdown or Superscript, beats and character sheets as Markdown.
+
+## Human and Agent
+The switch at the top right shows any screen as the exact text an agent reads, with the command that prints it. In **Settings**, **Copy MCP settings** gives you what to paste into your agent's settings. What an agent changes appears within about a second, and what you are typing stays.
+
+## If something goes wrong
+Ctrl+Z undoes, also after saving. **Settings** lists backups of the open storyboard; the first of each day is kept. If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
+
+The program needs no network and never uses one.

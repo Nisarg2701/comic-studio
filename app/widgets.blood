@@ -317,7 +317,7 @@ pub fn ago(t: str, now: i64) -> str {
     let m = (n[1] + 9) % 12
     let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + n[2] - 1 - 719468
     let s = std.num.max(now - (days * 86400 + n[3] * 3600 + n[4] * 60 + n[5]), 0)
-    if s < 90 { return "just now" }
+    if s < 120 { return "just now" }
     if s < 5400 { return "${s / 60} minutes ago" }
     if s < 129600 { return "${(s + 1800) / 3600} hours ago" }
     "${(s + 43200) / 86400} days ago"

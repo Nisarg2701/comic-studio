@@ -162,8 +162,11 @@ def main():
             for e in edits:
                 u.SendMessageW(e, 0x0C, 0, C.addressof(t))
             time.sleep(0.2)
-            u.PostMessageW(dlg, 0x111, 1, 0)
-            time.sleep(0.6)
+            # A folder dialog may take the first press as "go there" and the second as "choose it".
+            for _ in range(4):
+                if u.IsWindow(W.HWND(dlg)):
+                    u.PostMessageW(dlg, 0x111, 1, 0)
+                    time.sleep(0.8)
         elif op == "shot":
             time.sleep(0.15)
             shot(h, f"{a.out}/{v}.png")

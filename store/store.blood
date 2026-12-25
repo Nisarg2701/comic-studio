@@ -351,6 +351,8 @@ pub fn add_media(root: str, from: str) -> str needs { std.sys.Fs } fails { Refus
     let b = std.sys.Fs.read_regular_bounded(from, MAX_MEDIA) catch { e => fail Refused { why: io_why(e) } }
     let kind = picture_kind(b.view_of())
     if kind == "" { fail Refused { why: "only JPG and PNG pictures can be added" } }
+    // Opened once in full, so a damaged or oversized picture is turned away here and not on some later page.
+    let _ = open_picture(b.view_of(), 0)?
     let h = std.hash.blake3(b.view_of())
     let name = ""
     let hex = "0123456789abcdef"

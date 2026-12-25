@@ -64,7 +64,10 @@ test "only pictures are taken in" {
         std.sys.Fs.make_dir_all(root)?
         std.sys.write_text("$root/a.png", "not a picture")?
         assert (try add_media(root, "$root/a.png")).is_err()
-        std.sys.Fs.write("$root/b.txt", [0xFF, 0xD8, 0xFF, 0xE0, 1])?
+        std.sys.Fs.write("$root/c.jpg", [0xFF, 0xD8, 0xFF, 0xE0, 1])?
+        assert (try add_media(root, "$root/c.jpg")).is_err()
+        let dot = image.jpeg_encode(image.Image { w: 1, h: 1, pixels: [200, 40, 40, 255] }, 90)?
+        std.sys.Fs.write("$root/b.txt", dot)?
         let n = add_media(root, "$root/b.txt")?
         assert n.ends_with(".jpg")
         assert add_media(root, "$root/b.txt")? == n
