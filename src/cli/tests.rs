@@ -131,6 +131,10 @@ fn every_command_in_the_table_does_its_work() {
     assert_eq!(why("beat-edit", &[s, ("beat", "1"), ("colour", "red")]), "beat-edit does not take colour");
     assert_eq!(why("no-such", &[]), "there is no command called no-such");
     why("show", &[("doc", "../../secrets")]);
+    for (name, more) in [("validate", None), ("backups", None), ("search", Some(("text", "a")))] {
+        let args: Vec<_> = [("doc", "nope")].into_iter().chain(more).collect();
+        assert_eq!(why(name, &args), "there is no document called nope");
+    }
 
     let used = used.into_inner();
     assert!(commands().iter().all(|c| used.contains(c.name)), "a command has no test");

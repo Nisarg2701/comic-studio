@@ -37,7 +37,7 @@ beat-delete | Delete a beat. | *story=story id; *beat=beat id or number
 section-add | Start an act or part at a beat. | *story=story id; *beat=first beat of the section; *title=heading; level=2 for an act, 3 for a part
 section-edit | Change an act or part. | *story=story id; *section=section id; title=; level=2 or 3; prefix=letters before the beat numbers, such as I; start=number of its first beat, 0 to count on
 section-delete | Remove a heading; its beats stay. | *story=story id; *section=section id
-script-new | Make a script from a story or the draft of another script. | *story=story id; *name=its name; panels=most panels on a page, 1 to 9; copy=script to copy
+script-new | Make a script from a story or the draft of another script. | *story=story id; *name=its name; panels=most panels on a page, 1 to 9; copy=story/script to copy
 script-edit | Change a script's own fields. | *script=story/script; name=; title=
 script-version | Save the draft as a new version. Versions never change. | *script=story/script; *name=what this version is
 script-versions | List saved versions. | *script=story/script
@@ -817,6 +817,10 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
             answer(&[("data", root.into()), ("docs", docs.into())])
         }
         "show" => answer(&[("text", show_text(root, &doc, &a.line("at"))?.into()), ("doc", doc.into())]),
+        // An empty answer about a document that is not there would read as "nothing wrong". Its backups may outlive it.
+        "validate" | "search" | "backups" if !matches!(doc.as_str(), "" | SHELF) && !exists(&key_path(root, &doc)?) && backups(root, &doc).is_empty() => {
+            return no_such(format!("document called {doc}"));
+        }
         "search" => {
             if a.raw("text").is_empty() {
                 return refuse("nothing to look for");
