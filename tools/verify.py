@@ -1,36 +1,36 @@
-"""Everything a change must pass: tests, type check, lint and a build of both programs. Fails on the first problem."""
-import os, shutil, subprocess, sys
-from concurrent.futures import ThreadPoolExecutor
-
-import finish_exe
+"""Everything a change must pass: format, lint, tests and a build of both programs into dist/. Stops at the first problem.
+    python tools/verify.py
+"""
+import os
+import shutil
+import subprocess
+import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 env = dict(os.environ)
-env["PATH"] += os.pathsep + r"C:\Program Files\LLVM\bin" + os.pathsep + os.path.expandvars(r"%LOCALAPPDATA%\Programs\Blood\bin")
+env["PATH"] += os.pathsep + os.path.expanduser("~/.cargo/bin")
 
 
-def run(name, *cmd):
-    r = subprocess.run(["blood.exe", *cmd], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", shell=False, executable=shutil.which("blood", path=env["PATH"]))
-    return name, r.returncode, (r.stdout + r.stderr).strip()
+def cargo(name, *args):
+    for _ in range(6):
+        r = subprocess.run([shutil.which("cargo", path=env["PATH"]), *args], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8")
+        out = r.stdout + r.stderr
+        if "LNK1104" not in out:  # Windows still holds the program that ran a moment ago
+            break
+        time.sleep(3)
+    print(f"{name}: {'ok' if r.returncode == 0 else 'FAILED'}")
+    if r.returncode:
+        sys.exit(out[-6000:])
 
 
-def report(results):
-    for name, code, out in results:
-        print(f"{name}: {'ok' if code == 0 else 'FAILED'}")
-        if code:
-            print(out[-6000:])
-            sys.exit(1)
-
-
-os.makedirs(os.path.join(ROOT, "dist", "fonts"), exist_ok=True)
-for f in os.listdir(os.path.join(ROOT, "fonts")):
-    shutil.copy2(os.path.join(ROOT, "fonts", f), os.path.join(ROOT, "dist", "fonts", f))
-report([run("tests", "test")])
-report([run("check", "check"), run("lint", "lint")])
-builds = [("command line", "comic.main", "dist/comic.exe")]
-if os.path.isdir(os.path.join(ROOT, "app")) and os.listdir(os.path.join(ROOT, "app")):
-    builds.append(("window", "comic.studio.main", "dist/ComicStudio.exe"))
-with ThreadPoolExecutor(2) as pool:
-    report(pool.map(lambda b: run(b[0], "--frozen", "build", b[1], "-o", b[2]), builds))
-if len(builds) > 1:
-    finish_exe.finish(os.path.join(ROOT, "dist", "ComicStudio.exe"))
+cargo("format", "fmt", "--check")
+cargo("lint", "clippy", "--all-targets", "--locked", "--", "-D", "warnings")
+cargo("tests", "test", "--locked")
+cargo("build", "build", "--release", "--locked")
+os.makedirs(f"{ROOT}/dist/fonts", exist_ok=True)
+for f in os.listdir(f"{ROOT}/fonts"):
+    shutil.copy2(f"{ROOT}/fonts/{f}", f"{ROOT}/dist/fonts/{f}")
+for f in ("comic.exe", "ComicStudio.exe"):
+    shutil.copyfile(f"{ROOT}/target/release/{f}", f"{ROOT}/dist/{f}")
+print("dist is ready")

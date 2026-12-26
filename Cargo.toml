@@ -1,0 +1,38 @@
+[package]
+name = "comic-studio"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+description = "An offline studio for writing comics on Windows"
+default-run = "ComicStudio"
+
+[lib]
+name = "comic"
+
+[[bin]]
+name = "comic"
+path = "src/bin/comic.rs"
+doc = false
+
+[[bin]]
+name = "ComicStudio"
+path = "src/bin/studio.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+ttf-parser = "0.25"
+blake3 = "1"
+eframe = { version = "0.38", default-features = false, features = ["glow", "accesskit", "clipboard", "system_fonts"] }
+rfd = "0.18"
+
+[profile.release]
+lto = "thin"
+
+# Picture work and drawing are far too slow without this, even in tests.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

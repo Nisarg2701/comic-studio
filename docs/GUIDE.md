@@ -6,7 +6,7 @@ Start `ComicStudio.exe`. The first time, choose a folder for your stories. Every
 Write what happens in the upper box and who speaks in the lower one: `MIRA: Hello?`, `SFX: BOOM`, `CAPTION: Later.` Tab moves on, Ctrl+Enter starts the next beat. On the right you can split at the cursor, merge, reorder, say who is present, and start an act or part. The strip at the top shows the pace: taller bars hold more words, blue is speech, pink is sound, yellow is where you are. Click a bar to go there.
 
 ## Script
-**New script** makes one from the beats, one panel for each and five to a page, or loads a Superscript file. Move and split panels until the pages turn where you want. A line in pink warns of a crowded balloon (over 25 words) or panel (over 50).
+**New script** makes one from the beats, one panel for each and five to a page, or loads a Superscript file. From then on the two are separate: change either one freely and the other stays as it is. Move and split panels until the pages turn where you want. A line in pink warns of a crowded balloon (over 25 words) or panel (over 50).
 
 ## Boards
 This is the finished page.
@@ -17,6 +17,15 @@ This is the finished page.
 - **Pencil** sketches in a panel.
 - Pick a panel layout, or type your own: `a a b / c c c`.
 - **All pages** shows the book as it opens, page 1 on the right.
+
+## Designs
+Sounds and balloons have one usual look until you want more.
+- When a panel is finished, press **Design for this scene** in Boards, or **Design this page for its scenes**. A crash gets a burst, a bell an arc, a rush of air letters that grow, in colours that stand out from the art. A line that says `thinks`, `whispers`, `shouts`, `radio`, `trembling` or `growls` in brackets after the name gets a balloon to match. Calm speech keeps the usual balloon.
+- Lines that already have a design keep it. To do one again, choose the line and press **Fit to scene**.
+- Under **Look** you can pick any design for the chosen line, or go back to **Usual**.
+- The **Designs** screen shows every design of the script. Make a new one or change the shape, letters, colours, outline, tilt and size, and see it in its panel as you go. Every line that uses it changes with it.
+
+It works from the sound's own letters, the words of the panel and the picture's colours. It does not understand what is drawn, so look at the result.
 
 ## Table read, Notes, Versions
 **Table read** lists every spoken line in order; click one to go to it. **Notes** are reminders on a page or panel, never lettered. **Versions** keeps the script exactly as it is under a name. Click a version to see what changed since. Going back to one saves the draft as a new version first.

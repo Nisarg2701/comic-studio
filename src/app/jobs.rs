@@ -1,0 +1,431 @@
+//! All the work that needs the disk or a dialog. It runs between frames, so drawing never waits on a half
+//! finished change.
+
+use super::state::*;
+use crate::cli::*;
+use crate::core::*;
+use crate::store::*;
+use eframe::egui;
+
+/// Seconds between two backups of one document while someone is typing in the window.
+const BACKUP_EVERY: i64 = 600;
+const KINDS: [Kind; 3] = [Kind::Story, Kind::Script, Kind::Sheet];
+
+fn pick(title: &str, kinds: &[&str]) -> Option<String> {
+    let got = rfd::FileDialog::new().set_title(title).add_filter("Files", kinds).pick_file()?;
+    Some(got.to_string_lossy().replace('\\', "/"))
+}
+
+fn opened(key: &str, text: String, stamp: i64) -> Open {
+    Open { key: key.into(), base: text, stamp, dirty: false }
+}
+
+impl State {
+    /// Opens a data folder: the first story, its first script, and everyone in it.
+    pub fn open_root(&mut self, dir: &str) {
+        let root = clean_dir(dir);
+        if !exists(&root) {
+            return self.warn(format!("{root} is not there. Choose a folder in Settings."));
+        }
+        self.root = root;
+        self.lists();
+        if let Some(first) = self.stories.first() {
+            self.load(&first.key.clone());
+        }
+        self.screen = Screen::Beats;
+    }
+
+    /// Reads the names of stories, scripts and characters again.
+    fn lists(&mut self) {
+        let s = self;
+        let name = |key: &str, open: &str, now: &str, saved: Res<String>| Item { key: key.into(), name: if key == open { now.into() } else { saved.unwrap_or(key.into()) } };
+        s.stories = story_ids(&s.root).iter().map(|id| name(id, &s.story_file.key, &s.story.name, load_story(&s.root, id).map(|x| x.name))).collect();
+        s.scripts = vec![];
+        if !s.story_file.key.is_empty() {
+            let keys = script_ids(&s.root, &s.story_file.key).into_iter().map(|id| format!("{}/{id}", s.story_file.key));
+            s.scripts = keys.map(|k| name(&k, &s.script_file.key, &s.script.name, load_script(&s.root, &k).map(|x| x.name))).collect();
+        }
+        let sum = character_ids(&s.root).iter().fold(1, |n: i64, id| n.wrapping_mul(31).wrapping_add(stamp(&s.root, &format!("@{id}")) + id.len() as i64));
+        if sum != s.cast_stamp {
+            s.cast_stamp = sum;
+            s.cast = load_characters(&s.root);
+            s.rev += 1;
+        }
+    }
+
+    pub fn load(&mut self, key: &str) {
+        self.save_all();
+        if let Err(e) = self.load_any(key) {
+            self.warn(e.0);
+        }
+        self.settle();
+        self.rev += 1;
+    }
+
+    fn load_any(&mut self, key: &str) -> Res<()> {
+        let s = self;
+        if key.starts_with('@') {
+            let c = load_character(&s.root, key)?;
+            s.sheet_file = opened(key, encode(&c), stamp(&s.root, key));
+            s.sheet = c;
+            s.screen = Screen::Cast;
+            return Ok(());
+        }
+        let story = key.split('/').next().unwrap_or(key);
+        if story != s.story_file.key {
+            let x = load_story(&s.root, story)?;
+            s.story_file = opened(story, encode(&x), stamp(&s.root, story));
+            s.story = x;
+            s.section.clear();
+            s.beat.clear();
+            s.script = Script::default();
+            s.script_file = Open::default();
+            s.compared = 0;
+            s.diff.clear();
+            s.old_backups = backups(&s.root, story);
+        }
+        let script = if key.contains('/') {
+            key.to_string()
+        } else if let (true, Some(first)) = (s.script_file.key.is_empty(), script_ids(&s.root, story).first()) {
+            format!("{story}/{first}")
+        } else {
+            s.script_file.key.clone()
+        };
+        if script != s.script_file.key {
+            let x = load_script(&s.root, &script)?;
+            s.script_file = opened(&script, encode(&x), stamp(&s.root, &script));
+            s.script = x;
+            s.page.clear();
+            s.panel.clear();
+            s.line = None;
+            s.compared = 0;
+            s.diff.clear();
+            s.from = 0;
+        }
+        s.read_versions();
+        s.lists();
+        if !key.contains('/') {
+            s.screen = Screen::Beats;
+        } else if !matches!(s.screen, Screen::Boards | Screen::Designs) {
+            s.screen = Screen::Script;
+        }
+        Ok(())
+    }
+
+    fn read_versions(&mut self) {
+        let key = &self.script_file.key;
+        self.versions = version_numbers(&self.root, key).into_iter().filter_map(|n| load_version(&self.root, key, n).ok().map(|x| (n, x.name, x.created))).collect();
+    }
+
+    /// Writes one document if it has changes, joined with whatever is on disk now.
+    fn save_one(&mut self, k: Kind) {
+        let f = self.file(k).clone();
+        if f.key.is_empty() || !f.dirty {
+            return;
+        }
+        let mine = self.text_of(k);
+        match save_text(&self.root, &f.key, &f.base, &mine, BACKUP_EVERY) {
+            Ok(x) => {
+                if x.text != mine {
+                    self.put_doc(k, &x.text);
+                }
+                *self.file(k) = opened(&f.key, x.text, stamp(&self.root, &f.key));
+                if !x.clashes.is_empty() {
+                    self.warn("Someone else changed the same place. Your words are kept; theirs are in the conflicts folder.");
+                } else if !self.bad || self.note.starts_with("Not saved") {
+                    self.say("Saved");
+                }
+            }
+            Err(e) => self.warn(format!("Not saved yet: {}", e.0)),
+        }
+    }
+
+    /// Saves everything open. False when something could not be written.
+    pub fn save_all(&mut self) -> bool {
+        KINDS.into_iter().for_each(|k| self.save_one(k));
+        !KINDS.iter().any(|k| self.file(*k).dirty)
+    }
+
+    /// Saves what has rested for a moment, and takes in what someone else has written.
+    pub fn sync(&mut self) {
+        self.tick += 1;
+        if self.root.is_empty() {
+            return;
+        }
+        for k in KINDS {
+            let f = self.file(k).clone();
+            if f.key.is_empty() {
+                continue;
+            }
+            if f.dirty {
+                if self.tick - self.changed_at >= 1 {
+                    self.save_one(k);
+                }
+                continue;
+            }
+            let now = stamp(&self.root, &f.key);
+            if now == f.stamp || now == 0 {
+                continue;
+            }
+            // A half finished or broken file is left for the next look.
+            if read_doc(&self.root, &f.key).is_ok_and(|t| self.put_doc(k, &t)) {
+                *self.file(k) = opened(&f.key, self.text_of(k), now);
+                self.say("Updated from outside");
+            }
+        }
+        if self.tick.is_multiple_of(3) {
+            self.lists();
+            if version_numbers(&self.root, &self.script_file.key).len() != self.versions.len() {
+                self.read_versions();
+                self.rev += 1;
+            }
+        }
+    }
+
+    /// Runs the same command an agent would, and keeps what it prints.
+    pub fn read_agent(&mut self) {
+        self.save_all();
+        self.agent_rev = self.rev;
+        let page = (self.script.page_index(&self.page).unwrap_or(0) + 1).to_string();
+        let (story, script) = (self.story_file.key.as_str(), self.script_file.key.as_str());
+        let words = self.value(&spot("find", "")).trim().to_string();
+        let from = self.compared.to_string();
+        let (name, args): (&str, Vec<(&str, &str)>) = match self.screen {
+            Screen::Beats => ("show", vec![("doc", story), ("at", &self.section)]),
+            Screen::Script | Screen::Boards => ("show", vec![("doc", script), ("at", &page)]),
+            Screen::Designs => ("show", vec![("doc", script), ("at", "designs")]),
+            Screen::Read | Screen::Remarks => ("show", vec![("doc", script)]),
+            Screen::Compare if self.compared > 0 => ("script-compare", vec![("script", script), ("from", &from)]),
+            Screen::Compare => ("script-versions", vec![("script", script)]),
+            Screen::Cast if !self.sheet_file.key.is_empty() => ("show", vec![("doc", &self.sheet_file.key)]),
+            Screen::Find if !words.is_empty() => ("search", vec![("text", &words)]),
+            Screen::Cast | Screen::Find => ("info", vec![]),
+            Screen::Settings => ("validate", vec![]),
+        };
+        let said = |v: &str| if v.contains([' ', '"']) { format!("\"{}\"", v.replace('"', "\\\"")) } else { v.into() };
+        let line = args.iter().fold(format!("comic {name}"), |l, (k, v)| format!("{l} --{k} {}", said(v)));
+        let out = run(&self.root, name, &Args::of(&args)).unwrap_or_else(|e| failure(&e.0));
+        let text = match out["text"].as_str() {
+            Some(t) if !t.is_empty() => t.to_string(),
+            _ => serde_json::to_string_pretty(&out).unwrap_or_default(),
+        };
+        (self.agent_command, self.agent_text) = (line, text);
+    }
+
+    pub fn do_job(&mut self, job: Job, ctx: &egui::Context) {
+        if let Err(e) = self.try_job(job, ctx) {
+            self.warn(e.0);
+        }
+    }
+
+    fn try_job(&mut self, job: Job, ctx: &egui::Context) -> Res<()> {
+        let s = self;
+        match job {
+            Job::Save => {
+                if s.save_all() {
+                    s.say("Saved");
+                }
+            }
+            Job::Undo => s.step(true),
+            Job::Redo => s.step(false),
+            Job::CopyCommand => {
+                ctx.copy_text(format!("\"{}/comic.exe\" --data \"{}\" info", app_dir(), s.root));
+                s.say("Copied");
+            }
+            Job::CopyMcp => {
+                let mcp = serde_json::json!({"mcpServers": {"comic-studio": {"command": format!("{}/comic.exe", app_dir()), "args": ["--data", s.root, "mcp"]}}});
+                ctx.copy_text(serde_json::to_string_pretty(&mcp).unwrap_or_default() + "\n");
+                s.say("Copied");
+            }
+            Job::Load(key) => s.load(&key),
+            Job::Jump(doc, id) => {
+                s.load(&doc);
+                s.show(&id);
+            }
+            Job::Picture => {
+                let Some(i) = s.script.panel_index(&s.panel) else { return Ok(()) };
+                let Some(path) = pick("Choose a picture for this panel", &["png", "jpg", "jpeg"]) else { return Ok(()) };
+                let name = add_media(&s.root, &path)?;
+                s.change_script("", |x| {
+                    x.panels[i].image = name;
+                    x.panels[i].refit();
+                });
+            }
+            Job::Scene(what) => {
+                let Some(fonts) = s.fonts.clone() else { return Ok(()) };
+                let panels = match (what, s.script.panel_index(&s.panel)) {
+                    (Fit::Page, _) => s.script.panels_of(&s.page),
+                    (_, Some(i)) => vec![i],
+                    _ => return Ok(()),
+                };
+                let only = if what == Fit::Line { s.line } else { None };
+                let (root, mut ids, mut n) = (s.root.clone(), s.ids(), 0);
+                s.change_script("", |x| n = fit_scene(&root, x, &panels, only, &fonts, &mut ids));
+                s.settle();
+                s.say(match (n, what) {
+                    (0, Fit::Line) => "Calm speech looks best as it is. Make a design by hand to change it.".into(),
+                    (0, _) => "Nothing left to design here".into(),
+                    _ => format!("Designed {n} for this scene. Ctrl+Z takes it back."),
+                });
+            }
+            Job::Photo => {
+                if s.sheet_file.key.is_empty() {
+                    return Ok(());
+                }
+                let Some(path) = pick("Choose a reference photo", &["png", "jpg", "jpeg"]) else { return Ok(()) };
+                let file = add_media(&s.root, &path)?;
+                let before = s.text_of(Kind::Sheet);
+                s.sheet.photos.push(Photo { file, caption: String::new() });
+                s.mark(Kind::Sheet, before, "");
+            }
+            Job::ChooseFile => {
+                let kinds: &[&str] = if s.ask == Some(Ask::New(New::Script)) { &["sup"] } else { &["md", "txt"] };
+                let Some(path) = pick("Load a file", kinds) else { return Ok(()) };
+                if s.value(&spot("new", "")).is_empty() {
+                    let name = path.rsplit('/').next().unwrap_or("");
+                    s.local.insert("new", name.split('.').next().unwrap_or("").replace('_', " "));
+                }
+                s.local.insert("file", path);
+                s.edit(spot("new", ""));
+            }
+            Job::ChooseData => {
+                let Some(dir) = rfd::FileDialog::new().set_title("Choose the folder for your stories").pick_folder() else { return Ok(()) };
+                if !s.save_all() {
+                    return Ok(());
+                }
+                *s = State { fonts: s.fonts.clone(), seed: s.seed, rev: s.rev + 1, tick: s.tick, ..State::default() };
+                s.open_root(&dir.to_string_lossy());
+                save_settings(&Settings { data: s.root.clone() })?;
+            }
+            Job::Create => s.create_new()?,
+            Job::NewVersion => {
+                if s.script_file.key.is_empty() {
+                    return Ok(());
+                }
+                s.save_all();
+                let n = freeze(&s.root, &s.script_file.key, s.value(&spot("version", "")).trim())?;
+                s.local.remove("version");
+                s.leave();
+                s.say(format!("Saved as version {n}"));
+                s.read_versions();
+                s.rev += 1;
+            }
+            Job::Compare(n) => {
+                s.save_all();
+                let old = load_version(&s.root, &s.script_file.key, n)?;
+                s.diff = diff_lines(&script_text(&s.root, &old.script)?, &script_text(&s.root, &s.script)?);
+                s.compared = n;
+                s.rev += 1;
+            }
+            Job::Restore(n) => {
+                s.save_all();
+                let kept = restore_version(&s.root, &s.script_file.key, n)?;
+                s.reload(Kind::Script);
+                s.compared = 0;
+                s.diff.clear();
+                s.read_versions();
+                s.say(if kept == 0 { "The draft is already the same".into() } else { format!("Back to version {n}. The draft before is version {kept}.") });
+            }
+            Job::RestoreBackup(b) => {
+                s.save_all();
+                s.ask = None;
+                restore_backup(&s.root, &s.story_file.key, &b)?;
+                s.reload(Kind::Story);
+                s.old_backups = backups(&s.root, &s.story_file.key);
+                s.say(format!("The storyboard is back to how it was {}", ago(&b, now())));
+            }
+            Job::Search => {
+                s.save_all();
+                let q = s.value(&spot("find", "")).trim().to_string();
+                s.hits = if q.is_empty() { vec![] } else { search(&s.root, &q, "") };
+                s.say(format!("{} found", s.hits.len()));
+                s.rev += 1;
+            }
+            Job::Check => {
+                s.save_all();
+                s.issues = issues(&s.root, "");
+                s.old_backups = backups(&s.root, &s.story_file.key);
+            }
+            Job::Reveal => {
+                let folder = s.root.replace('/', "\\");
+                std::process::Command::new("explorer.exe").arg(&folder).spawn().map_err(io_why(&folder))?;
+            }
+            Job::Export(format) => s.export_as(format)?,
+        }
+        Ok(())
+    }
+
+    /// Reads a document again now, whatever its time says.
+    fn reload(&mut self, k: Kind) {
+        self.file(k).stamp = 0;
+        self.sync();
+    }
+
+    fn create_new(&mut self) -> Res<()> {
+        let s = self;
+        let name = s.value(&spot("new", "")).trim().to_string();
+        let Some(Ask::New(what)) = s.ask else { return Ok(()) };
+        if name.is_empty() {
+            return refuse("Give it a name first");
+        }
+        let file = s.value(&spot("file", ""));
+        s.save_all();
+        let mut ids = s.ids();
+        let key = match what {
+            New::Story => new_story(&s.root, &name, &file)?,
+            New::Sheet => new_character(&s.root, &name, &file)?,
+            New::Script if file.is_empty() => new_script(&s.root, &s.story_file.key, &name, 5, "", &mut ids)?,
+            New::Script => import_sup(&s.root, &s.story_file.key, &name, &file, &mut ids)?,
+        };
+        s.ask = None;
+        s.leave();
+        s.screen = Screen::Beats;
+        s.lists();
+        s.load(&key);
+        Ok(())
+    }
+
+    fn export_as(&mut self, format: &str) -> Res<()> {
+        self.save_all();
+        self.ask = None;
+        let doc = match self.screen {
+            Screen::Beats => &self.story_file.key,
+            Screen::Cast => &self.sheet_file.key,
+            _ => &self.script_file.key,
+        }
+        .clone();
+        if doc.is_empty() {
+            return Ok(());
+        }
+        let kind = if format == "all png" { "png" } else { format };
+        let end = if kind == "pages" { "pdf" } else { kind };
+        let page = if format == "png" { (self.script.page_index(&self.page).unwrap_or(0) + 1).to_string() } else { String::new() };
+        let of = if page.is_empty() { String::new() } else { format!(" page {page}") };
+        let name = format!("{}{of}.{end}", doc.replace('@', "").replace('/', " "));
+        let Some(to) = rfd::FileDialog::new().set_title("Export").set_file_name(name).add_filter(end, &[end]).save_file() else { return Ok(()) };
+        let wrote = export_doc(&self.root, &doc, kind, &to.to_string_lossy(), None, &page)?;
+        self.say(format!("Exported to {wrote}"));
+        Ok(())
+    }
+}
+
+/// A reference photo at the size the sheet shows it. The small copy is kept in the data folder's cache.
+pub fn photo_small(root: &str, name: &str) -> Option<image::RgbaImage> {
+    let small = format!("{root}/cache/{name}.jpg");
+    if valid_media(name)
+        && let Some(p) = read_file(&small, MAX_MEDIA).ok().and_then(|b| open_picture(&b, 700).ok())
+    {
+        return Some(p);
+    }
+    let p = load_picture(root, name, 700).ok()?;
+    let _ = std::fs::create_dir_all(format!("{root}/cache"));
+    let _ = write_whole(&small, &jpeg(&p, 88));
+    Some(p)
+}
+
+/// What a drawn page depends on.
+pub fn page_sig(s: &Script, i: usize, bare: bool) -> String {
+    let panels: Vec<&Panel> = s.panels.iter().filter(|q| q.page == s.pages[i].id).collect();
+    let used: Vec<&Design> = s.designs.iter().filter(|d| panels.iter().any(|q| q.lines.iter().any(|l| l.design == d.id))).collect();
+    blake3::hash(encode(&(bare, &s.pages[i], panels, used)).as_bytes()).to_string()
+}

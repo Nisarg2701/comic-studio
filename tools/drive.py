@@ -7,6 +7,7 @@ Steps: wait:MS  click:X,Y  drag:X1,Y1,X2,Y2  type:TEXT  key:NAME[+shift][+ctrl] 
 Coordinates are client pixels at 100% scale; they are multiplied by the window's DPI scale.
 """
 import argparse
+import atexit
 import ctypes as C
 import ctypes.wintypes as W
 import os
@@ -43,9 +44,9 @@ def windows(pid):
 
     @C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
     def each(h, _):
-        p = W.DWORD()
+        p, r = W.DWORD(), W.RECT()
         u.GetWindowThreadProcessId(W.HWND(h), C.byref(p))
-        if p.value == pid and u.IsWindowVisible(W.HWND(h)):
+        if p.value == pid and u.IsWindowVisible(W.HWND(h)) and u.GetClientRect(W.HWND(h), C.byref(r)) and r.right:
             c = C.create_unicode_buffer(80)
             u.GetClassNameW(W.HWND(h), c, 80)
             found.append((h, c.value))
@@ -80,6 +81,7 @@ def main():
     ap.add_argument("steps", nargs="+")
     a = ap.parse_args()
     p = subprocess.Popen([os.path.abspath(a.exe), *a.arg], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    atexit.register(lambda: p.poll() is None and p.kill())  # never leave the window behind
     h, end = None, time.time() + 15
     while not h and time.time() < end and p.poll() is None:
         time.sleep(0.05)
@@ -97,6 +99,22 @@ def main():
         lp = 1 | (u.MapVirtualKeyW(vk, 0) << 16) | ((1 << 24) if vk in EXT else 0) | (0xC0000000 if up else 0)
         u.PostMessageW(h, 0x101 if up else 0x100, vk, lp)
     me, target = C.windll.kernel32.GetCurrentThreadId(), u.GetWindowThreadProcessId(W.HWND(h), None)
+
+    def press(vk, mods):
+        u.AttachThreadInput(me, target, True)
+        old = (C.c_ubyte * 256)()
+        u.GetKeyboardState(old)
+        st = (C.c_ubyte * 256)(*old)
+        for m, k, left in (("ctrl", 17, 162), ("shift", 16, 160), ("alt", 18, 164)):
+            st[k] = st[left] = 0x80 if m in mods else 0
+        u.SetKeyboardState(st)
+        key(vk)
+        time.sleep(0.03)  # the letter must reach the window before the key comes up
+        key(vk, True)
+        time.sleep(0.03)
+        u.SetKeyboardState(old)
+        u.AttachThreadInput(me, target, False)
+
     for s in a.steps:
         op, _, v = s.partition(":")
         if op == "wait":
@@ -108,6 +126,8 @@ def main():
             u.PostMessageW(h, 0x202, 0, q)
         elif op == "drag":
             x1, y1, x2, y2 = map(float, v.split(","))
+            u.PostMessageW(h, 0x200, 0, pt(x1, y1))
+            time.sleep(0.05)
             u.PostMessageW(h, 0x201, 1, pt(x1, y1))
             for i in range(1, 9):
                 time.sleep(0.02)
@@ -115,22 +135,12 @@ def main():
             u.PostMessageW(h, 0x202, 0, pt(x2, y2))
         elif op == "type":
             for ch in v:
-                u.PostMessageW(h, 0x102, ord(ch), 1)
+                code = u.VkKeyScanW(W.WCHAR(ch))
+                press(code & 255, ["shift"] if code >> 8 & 1 else [])
         elif op == "key":
             name, *mods = v.split("+")
             vk = KEYS.get(name) or ord(name.upper())
-            u.AttachThreadInput(me, target, True)
-            st = (C.c_ubyte * 256)()
-            u.GetKeyboardState(st)
-            old = bytes(st)
-            for m, k in (("ctrl", 17), ("shift", 16), ("alt", 18)):
-                st[k] = 0x80 if m in mods else 0
-            u.SetKeyboardState(st)
-            key(vk)
-            key(vk, True)
-            time.sleep(0.12)
-            u.SetKeyboardState((C.c_ubyte * 256)(*old))
-            u.AttachThreadInput(me, target, False)
+            press(vk, mods)
         elif op == "wheel":
             x, y, n = v.split(",")
             r = W.POINT(int(float(x) * sc), int(float(y) * sc))

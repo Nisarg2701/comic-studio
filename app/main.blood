@@ -1,7 +1,0 @@
-namespace comic.studio
-
-/// The window program.
-pub fn main() -> u8 {
-    provide { ui.WindowHost, ui.desktop.Host.Live, std.sys.Host } { comic.window() }
-    0
-}

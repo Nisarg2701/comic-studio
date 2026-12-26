@@ -109,8 +109,8 @@ for k in range(40):
         src[random.randrange(2, len(src))] = random.randrange(256)
     jobs.append((survive, f"broken picture {k}", "character-photo", dict(character="mira", file=write(f"r{k}.{'jpg' if jpg and k % 2 else 'png'}", bytes(src)), caption="x")))
 # 3. Superscript files: escaping names, bombs, nonsense.
-for n, e in {"slip.sup": [("../../evil.txt", "x")], "abs.sup": [("C:/evil.txt", "x")], "none.sup": [], "junk.sup": [("document.json", "{{{")],
-             "bomb.sup": [("document.json", b"0" * 300_000_000)], "deep.sup": [("document.json", "[" * 200000)]}.items():
+for n, e in {"slip.sup": [("../../evil.txt", "x")], "abs.sup": [("C:/evil.txt", "x")], "none.sup": [], "junk.sup": [("script.json", "{{{")],
+             "bomb.sup": [("script.json", b"0" * 300_000_000)], "deep.sup": [("script.json", "[" * 200000)]}.items():
     jobs.append((refuse, f"superscript {n}", "script-new", dict(story="sample", name="Bad " + n[:4], file=sup(n, e))))
 jobs.append((refuse, "superscript not a zip", "script-new", dict(story="sample", name="Bad", file=write("nozip.sup", b"PK\3\4" + b"\xff" * 200))))
 # 4. Text and arguments.
@@ -118,6 +118,10 @@ jobs += [(refuse, "missing file", "story-new", dict(name="F", file=os.path.join(
          (survive, "long text", "beat-edit", dict(story="sample", beat="1", notes="x" * 2_000_000)), (survive, "strange text", "beat-edit", dict(story="sample", beat="1", action="\u202e\u0000\ud7ff\U0001f600\r\n\t")),
          (refuse, "number out of range", "panel-edit", dict(script="sample/main", panel="99.99", text="x")), (refuse, "huge number", "script-restore", dict(script="sample/main", version="99999999999999999999")),
          (refuse, "negative", "script-restore", dict(script="sample/main", version="-1"))]
+for k, v in {"size": "99999999999999999999", "width": "-1", "force": "nan", "letters": "red", "edge": "#ggg", "font": "../x", "shape": "cloud"}.items():
+    jobs.append((refuse, f"design {k} {v}", "design-add", {"script": "sample/main", "kind": "sound", "name": "Bad", k: v}))
+jobs += [(refuse, "design of no kind", "design-add", dict(script="sample/main", kind="x", name="Bad")), (refuse, "no such design", "line-design", dict(script="sample/main", panel="1.1", line="1", design="../x")),
+         (refuse, "scene of no panel", "design-scene", dict(script="sample/main", on="99.99"))]
 with ThreadPoolExecutor(6) as pool:
     list(pool.map(lambda j: j[0](j[1], j[2], **j[3]), jobs))
 
@@ -143,6 +147,20 @@ for n, b in {"cut": good[: len(good) // 2], "empty": b"", "wrong": b"[1,2]", "bi
         bad.append(f"damaged file, {n}: was overwritten")
 write(os.path.join("data", "stories", "sample", "story.json"), good)
 
+# A script whose designs hold nonsense still opens and draws.
+p = os.path.join(data, "stories", "sample", "scripts", "main", "draft.json")
+good = open(p, "rb").read()
+doc = json.loads(good)
+wild = dict(size=2**63 - 1, width=-(2**63), force=10**18, angle=10**18, gap=-(10**18), tall=0, grow=10**18, depth=2**62, letters="red", edge="#", fill="#ffffff", shadow="#000000", font="?")
+kinds = [("sound", s) for s in ("arc", "wave", "shake", "?")] + [("balloon", s) for s in ("cloud", "burst", "shaky", "whisper", "box", "?")]
+doc["designs"] = [dict(wild, id=f"d-{i}", name="x", kind=k, shape=s) for i, (k, s) in enumerate(kinds)]
+doc["panels"][0]["lines"] = [dict(who="SFX" if k == "sound" else "MIRA", text="BOOM " * 40, design=f"d-{i}") for i, (k, _) in enumerate(kinds)]
+write(p, json.dumps(doc).encode())
+survive("wild designs", "export", doc="sample/main", format="png", page="1", out=os.path.join(work, "wild.png"))
+if not os.path.exists(os.path.join(work, "wild.png")):
+    bad.append("wild designs: the page was not drawn")
+write(p, good)
+
 # 7. Nothing was written outside the data folder.
 for d, _, fs in os.walk(work):
     for f in fs:
@@ -153,11 +171,12 @@ for q in (os.path.join(os.path.dirname(work), "evil.txt"), "C:/evil.txt"):
     if os.path.exists(q):
         bad.append(f"escaped: {q}")
 
-# 8. Neither program holds a socket while it runs. (Blood's runtime links Windows' socket library even for programs
-#    that never ask for network permission, so the check is on what they do.)
-manifest = open(os.path.join(ROOT, "package.blood"), encoding="utf-8").read()
-if ".Net" in manifest:
-    bad.append("package.blood asks for network permission")
+# 8. Neither program holds a socket while it runs, and neither is built from a networking package.
+cargo = shutil.which("cargo") or os.path.expanduser("~/.cargo/bin/cargo")
+tree = subprocess.run([cargo, "tree", "--target", "x86_64-pc-windows-msvc", "-e", "normal", "--prefix", "none"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+built = {line.split()[0] for line in tree.splitlines() if line}
+for name in {"tokio", "hyper", "reqwest", "ureq", "curl", "socket2", "rustls", "openssl", "native-tls", "webbrowser"} & built:
+    bad.append(f"built with the networking package {name}")
 running = [subprocess.Popen([CLI, "--data", data, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL),
            subprocess.Popen([os.path.join(ROOT, "dist", "ComicStudio.exe"), "--data", data])]
 for _ in range(6):

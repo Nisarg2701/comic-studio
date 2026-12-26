@@ -36,17 +36,29 @@ Folder names are lower case letters, digits and hyphens. In commands a story is 
 
 **Beat**: `id`; `section`; `action`; `lines`; `silent`; `notes`, never lettered; `characters`, ids of who is present beyond those named in the text.
 
-**Line**: `who`, the speaker; `mod`, as in `MIRA (off)`; `text`; `place`, only when it was moved by hand. `SFX` is a sound, `CAPTION` and `CARD` are boxes, `NOTE` is never lettered. An empty `who` continues the line before.
+**Line**: `who`, the speaker; `mod`, as in `MIRA (off)`; `text`; `place`, only when it was moved by hand; `design`, in scripts only, the id of a design. `SFX` is a sound, `CAPTION` and `CARD` are boxes, `NOTE` is never lettered. An empty `who` continues the line before.
 
 **Place**: `x`, `y`, the centre inside the panel; `size`; `tail`, one of `auto`, `none`, `point`; `tip_x`, `tip_y` for `point`; `chain`, true to join the balloon before it.
 
 ## draft.json
 
-`format`, `id`, `story`, `name`, `title`, `pages`, `panels`, `remarks`, and `front` and `back`, the lines of an imported file before the first page and after the last.
+`format`, `id`, `story`, `name`, `title`, `pages`, `panels`, `remarks`, `designs` when there are any, and `front` and `back`, the lines of an imported file before the first page and after the last.
 
 **Page**: `id`, `title`, `grid`, `rh`, `spread`, `gutter`, `lead`, and `layout`, `book`, `extra` kept from imported files. `grid` is rows of letters, one letter for each panel: `a a b / c c c` puts panel 1 across two thirds of the top row. An empty grid means the usual layout. `rh` is the relative height of each row, `1, 1.5`. `spread` joins the page to the next.
 
 **Panel**: `id`; `page`; `shot`; `beats`, ids of the beats it was made from; `text`; `lines`; `image`, a file in `media`; `zoom`, `pan_x`, `pan_y` from -1000 to 1000; `sketch`, pencil strokes as `points` x, y, x, y; `reference`, `extra`.
+
+The script is a copy, not a view: after the first draft nothing done to the beats changes a script, and nothing done to a script changes the beats. `beats` in a panel is only a link back to where it came from.
+
+**Design**: `id`; `name`; `kind`, `sound` or `balloon`; and how it looks. A line whose design is missing has the usual look.
+
+| Key | Meaning |
+|---|---|
+| `shape` | sound: `straight`, `arc`, `wave`, `shake`. Balloon: `round`, `cloud`, `burst`, `shaky`, `whisper`, `box` |
+| `font` | `heavy`, `wide`, `narrow`, `comic`, `hand`, `thin` |
+| `letters`, `edge`, `fill`, `shadow` | colours like `#ffcc00`; empty for the usual. `fill` is a balloon's paper, or a burst behind a sound; `shadow` is for sounds |
+| `size`, `width`, `force` | percent, 40 to 300; outline, 0 to 30; strength of the shape, -100 to 100 |
+| `angle`, `gap`, `tall`, `grow`, `depth` | sounds only: tilt in degrees, space between letters, height in percent, growth from first letter to last, length of the shadow |
 
 **Remark**: `id`; `on`, a page or panel id; `text`; `reply`; `done`.
 
@@ -67,5 +79,7 @@ comic mcp             the same commands as MCP tools, over standard input and ou
 ```
 
 Every answer is one line of JSON with `ok`. When `ok` is false, `error` says why and the exit status is 1. Without `--data`, `COMIC_DATA` or the folder chosen in the app is used. `comic show --doc night-tram/main --at 3` prints page 3 as text with ids: the same text as the Agent view.
+
+To letter a finished page: `design-scene --script night-tram/main --on 1`, look at it with `export --format png --page 1`, then adjust with `design-edit`, or give one line another design with `line-design`. `show --at designs` lists them.
 
 When two writers change different fields, both changes stay. When they change the same field, the later save wins, the other words go to `conflicts/`, and the answer names the place in `clashes`.

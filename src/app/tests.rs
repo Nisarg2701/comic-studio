@@ -1,0 +1,395 @@
+//! The window's logic, then the whole window drawn without a screen.
+
+use super::draw::Shots;
+use super::state::*;
+use super::widgets;
+use crate::core::*;
+use crate::store::tests::Temp;
+use crate::store::*;
+use eframe::egui;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
+
+/// Ctrl as Windows sends it.
+const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+const TWO: &str = "# T: script\n\n## ACT 1: ONE\n\n1. She runs.\nMIRA: Go!\n\n2. He waits.\n(silent)\n";
+
+fn opened<T: serde::Serialize>(key: &str, x: &T) -> Open {
+    Open { key: key.into(), base: encode(x), stamp: 1, dirty: false }
+}
+
+fn studio() -> State {
+    let mut s = State { seed: 7, root: "x".into(), ..State::default() };
+    s.story = story_from_md(TWO, "t", "T");
+    s.story_file = opened("t", &s.story);
+    let q1 = Panel { text: "She runs.".into(), lines: vec![Line::new("MIRA", "", "Go!")], ..Panel::new("q1", "p1") };
+    let q2 = Panel { text: "He waits.".into(), ..Panel::new("q2", "p1") };
+    s.script = Script { pages: vec![Page::new("p1")], panels: vec![q1, q2], ..Script::new("main", "t", "Main") };
+    s.script_file = opened("t/main", &s.script);
+    s.settle();
+    s
+}
+
+fn type_in(s: &mut State, more: &str) {
+    let text = format!("{}{more}", s.ed.text);
+    let n = text.len();
+    s.typed(text, n);
+}
+
+#[test]
+fn typing_is_one_undo_step_and_marks_the_file_for_saving() {
+    let mut s = studio();
+    s.edit(spot("beat.action", &s.story.beats[0].id.clone()));
+    for t in ["N", "o", "w"] {
+        type_in(&mut s, t);
+    }
+    assert!(s.story.beats[0].action.ends_with("Now"));
+    assert!(s.story_file.dirty);
+    assert_eq!(s.undo.len(), 1);
+    s.step(true);
+    assert_eq!(s.story.beats[0].action, "She runs.");
+    assert_eq!(s.ed.text, "She runs.");
+    s.step(false);
+    assert!(s.story.beats[0].action.ends_with("Now"));
+}
+
+#[test]
+fn someone_elses_change_arrives_while_a_sentence_is_being_typed() {
+    let mut s = studio();
+    let mut theirs = s.story.clone();
+    theirs.beats[1].action = "He leaves.".into();
+    s.edit(spot("beat.action", &s.story.beats[0].id.clone()));
+    type_in(&mut s, " Fast");
+    let now = rebase(&s.story_file.base.clone(), &s.text_of(Kind::Story), &encode(&theirs));
+    assert!(s.put_doc(Kind::Story, &now));
+    assert_eq!(s.story.beats[1].action, "He leaves.");
+    assert_eq!((s.ed.text.as_str(), s.ed.caret), ("She runs. Fast", 14));
+}
+
+#[test]
+fn beats_are_added_split_and_merged() {
+    let mut s = studio();
+    s.beat = s.story.beats[0].id.clone();
+    s.beat_do("add");
+    assert_eq!(s.story.beats.len(), 3);
+    assert_eq!(s.beat, s.story.beats[1].id);
+    s.step(true);
+    assert_eq!(s.story.beats.len(), 2);
+    s.beat = s.story.beats[0].id.clone();
+    s.edit(spot("beat.action", &s.beat.clone()));
+    s.ed.caret = 3;
+    s.beat_do("split");
+    assert_eq!((s.story.beats[0].action.as_str(), s.story.beats[1].action.as_str()), ("She", "runs."));
+    s.beat_do("merge");
+    assert_eq!(s.story.beats.len(), 2);
+}
+
+#[test]
+fn changing_the_beats_leaves_the_script_alone_and_the_other_way_round() {
+    let mut s = studio();
+    let (story, script) = (s.text_of(Kind::Story), s.text_of(Kind::Script));
+    s.edit(spot("beat.action", &s.story.beats[0].id.clone()));
+    type_in(&mut s, " Faster.");
+    s.beat_do("add");
+    assert_eq!(s.text_of(Kind::Script), script);
+    assert!(!s.script_file.dirty);
+    let changed = s.text_of(Kind::Story);
+    assert_ne!(changed, story);
+    s.edit(spot("panel.text", "q1"));
+    type_in(&mut s, " Slower.");
+    s.panel = "q2".into();
+    s.panel_do("delete");
+    assert_eq!(s.text_of(Kind::Story), changed);
+}
+
+#[test]
+fn a_balloon_is_added_sized_and_deleted() {
+    let mut s = studio();
+    s.screen = Screen::Boards;
+    s.panel = "q2".into();
+    s.line_do("add");
+    assert_eq!((s.script.panels[1].lines.len(), s.line), (1, Some(0)));
+    s.size(150);
+    assert_eq!(place_of(&s.script.panels[1].lines, 0).size, 150);
+    s.line_do("delete");
+    assert!(s.script.panels[1].lines.is_empty());
+}
+
+#[test]
+fn a_time_is_told_as_how_long_ago() {
+    let t = 1769904000; // 2026-02-01 00:00:00 UTC
+    for (saved, later, says) in [
+        ("2026-02-01 00.00.00", 10, "just now"),
+        ("2026-02-01 00.00.00", 600, "10 minutes ago"),
+        ("2026-02-01 00:00:00", 7200, "2 hours ago"),
+        ("2026-02-01 00.00.00", 86400 * 5, "5 days ago"),
+        ("2026-02-01 00:00", 7200, "2 hours ago"),
+        ("", 0, ""),
+    ] {
+        assert_eq!(ago(saved, t + later), says);
+    }
+}
+
+// ---- the window, without a screen ----
+
+struct Screenless {
+    ctx: egui::Context,
+    s: State,
+    shots: Shots,
+    time: f64,
+    /// Every named thing on the screen and where it is, from the accessibility tree.
+    seen: Vec<(String, Rect)>,
+}
+
+impl Screenless {
+    fn open(root: &str) -> Screenless {
+        let ctx = egui::Context::default();
+        widgets::set_style(&ctx);
+        ctx.enable_accesskit();
+        let mut s = State { seed: 9, ..State::default() };
+        s.fonts = load_fonts(&format!("{}/fonts", env!("CARGO_MANIFEST_DIR")), "C:/Windows/Fonts").ok().map(Into::into);
+        if !root.is_empty() {
+            s.open_root(root);
+        }
+        let mut w = Screenless { ctx, s, shots: Shots::default(), time: 0.0, seen: vec![] };
+        w.frame(vec![]);
+        w.frame(vec![]);
+        w
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        self.time += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1360.0, 820.0))),
+            time: Some(self.time),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let (s, shots) = (&mut self.s, &mut self.shots);
+        let mut out = self.ctx.clone().run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            widgets::keys(s, &ctx);
+            if ctx.input(|i| !i.pointer.any_down()) {
+                s.arrive();
+            }
+            super::draw::draw(ui, s, shots);
+            for job in std::mem::take(&mut s.todo) {
+                s.do_job(job, &ctx);
+            }
+            if s.agent && s.agent_rev != s.rev {
+                s.read_agent();
+            }
+        });
+        out.textures_delta.clear();
+        self.seen.clear();
+        for (_, n) in out.platform_output.accesskit_update.into_iter().flat_map(|u| u.nodes) {
+            if let (Some(name), Some(b)) = (n.label().or(n.value()), n.bounds()) {
+                self.seen.push((name.into(), Rect::from_min_max(pos2(b.x0 as f32, b.y0 as f32), pos2(b.x1 as f32, b.y1 as f32))));
+            }
+        }
+    }
+
+    fn find(&self, name: &str) -> Pos2 {
+        let hit = self.seen.iter().find(|(n, _)| n == name);
+        hit.unwrap_or_else(|| panic!("{name} is not on the screen: {:?}", self.seen.iter().map(|x| &x.0).collect::<Vec<_>>())).1.center()
+    }
+
+    fn press(&mut self, pos: Pos2, pressed: bool) {
+        self.frame(vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+    }
+
+    fn click(&mut self, name: &str) {
+        let p = self.find(name);
+        self.time += 1.0;
+        self.press(p, true);
+        self.press(p, false);
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+
+    fn write(&mut self, t: &str) {
+        self.frame(vec![Event::Text(t.into())]);
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }]);
+        }
+        self.frame(vec![]);
+    }
+}
+
+const SAMPLE: &str = include_str!("../../sample/night-tram.md");
+
+fn sample(name: &str) -> Temp {
+    let t = Temp::new(name);
+    let story = story_from_md(SAMPLE, "night-tram", "Night Tram");
+    create(&t.0, "night-tram", &story).unwrap();
+    let mut ids = Ids { state: 5 };
+    create(&t.0, "night-tram/main", &script_from_story(&story, &mut ids, "main", "Main", 5)).unwrap();
+    create(&t.0, "@mira", &Character::new("mira", "Mira")).unwrap();
+    t
+}
+
+#[test]
+fn every_screen_draws_for_people_and_agents() {
+    let t = sample("screens");
+    let mut w = Screenless::open(&t.0);
+    for name in ["Beats", "Script", "Boards", "Designs", "Table read", "Notes", "Versions", "Characters", "Find", "Settings"] {
+        w.click(name);
+        assert!(!w.s.bad, "{name}: {}", w.s.note);
+        w.click("Agent");
+        assert!(w.s.agent_command.starts_with("comic "), "{name}");
+        assert!(!w.s.agent_text.contains("\"ok\": false"), "{name}: {}", w.s.agent_text);
+        w.click("Human");
+    }
+}
+
+#[test]
+fn a_person_types_a_beat_and_it_is_saved() {
+    let t = sample("typing");
+    let mut w = Screenless::open(&t.0);
+    w.key(Key::N, CTRL);
+    w.write("Rain stops.");
+    w.key(Key::Tab, Modifiers::NONE);
+    w.write("MIRA: Oh.");
+    let i = w.s.story.beat_index(&w.s.beat).unwrap();
+    let b = w.s.story.beats[i].clone();
+    assert_eq!((b.action.as_str(), show_lines(&b.lines).as_str()), ("Rain stops.", "MIRA: Oh."));
+    w.s.sync();
+    w.s.sync();
+    assert_eq!(load_story(&t.0, "night-tram").unwrap().beats[i], b);
+    // The script was made from the beats once, and stays as it is.
+    assert!(!read_doc(&t.0, "night-tram/main").unwrap().contains("Rain stops."));
+    for _ in 0..3 {
+        w.key(Key::Z, CTRL);
+    }
+    assert_eq!(w.s.story.beats.len(), story_from_md(SAMPLE, "x", "x").beats.len());
+    w.key(Key::Y, CTRL);
+    assert_eq!(w.s.story.beats.len(), story_from_md(SAMPLE, "x", "x").beats.len() + 1);
+}
+
+#[test]
+fn a_beat_is_split_where_the_caret_was_when_the_button_is_pressed() {
+    let t = sample("splitting");
+    let mut w = Screenless::open(&t.0);
+    w.click("Beat 1");
+    let id = w.s.beat.clone();
+    let i = w.s.story.beat_index(&id).unwrap();
+    w.s.edit(spot("beat.action", &id));
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.key(Key::Home, CTRL);
+    for _ in 0..6 {
+        w.key(Key::ArrowRight, Modifiers::NONE);
+    }
+    let whole = w.s.story.beats[i].action.clone();
+    w.click("Split here");
+    assert_eq!(w.s.story.beats[i].action, whole[..6].trim());
+    assert_eq!(w.s.story.beats[i + 1].action, whole[6..].trim());
+}
+
+#[test]
+fn a_balloon_and_a_pencil_follow_the_mouse() {
+    let t = sample("boards");
+    let mut w = Screenless::open(&t.0);
+    w.click("Boards");
+    let q = w.s.script.panels.iter().position(|q| q.lines.iter().any(Line::is_speech)).unwrap();
+    let l = w.s.letters_of(q)[0].clone();
+    let page = w.seen.iter().find(|(n, _)| n == "Page 1").unwrap().1;
+    let k = page.width() as f64 / PAGE_W;
+    let at = |x: f64, y: f64| page.min + egui::vec2((x * k) as f32, (y * k) as f32);
+    w.press(at(l.x, l.y), true);
+    assert_eq!((w.s.panel.clone(), w.s.line), (w.s.script.panels[q].id.clone(), Some(l.line)));
+    w.frame(vec![Event::PointerMoved(at(l.x + 60.0, l.y + 40.0))]);
+    w.press(at(l.x + 60.0, l.y + 40.0), false);
+    let now = w.s.letters_of(q)[0].clone();
+    assert!((now.x - l.x - 60.0).abs() < 3.0 && (now.y - l.y - 40.0).abs() < 3.0, "{} {} then {} {}", l.x, l.y, now.x, now.y);
+    w.key(Key::Z, CTRL);
+    assert!((w.s.letters_of(q)[0].x - l.x).abs() < 0.1);
+
+    w.click("Pencil");
+    let b = w.s.box_of(q).unwrap();
+    w.press(at(b.x + 50.0, b.y + 50.0), true);
+    w.frame((1..20).map(|n| Event::PointerMoved(at(b.x + 50.0 + n as f64 * 10.0, b.y + 60.0))).collect());
+    w.press(at(b.x + 260.0, b.y + 60.0), false);
+    assert_eq!(w.s.script.panels[q].sketch.len(), 1);
+    assert!(w.s.script.panels[q].sketch[0].points.len() > 20);
+}
+
+#[test]
+fn an_agent_change_shows_up_while_the_window_is_open() {
+    let t = sample("outside");
+    let mut w = Screenless::open(&t.0);
+    let id = w.s.story.beats[1].id.clone();
+    let args = crate::cli::Args::of(&[("story", "night-tram"), ("beat", &id), ("action", "Changed by an agent.")]);
+    crate::cli::run(&t.0, "beat-edit", &args).unwrap();
+    w.s.story_file.stamp = 0; // the same second would hide the change on a coarse clock
+    w.s.sync();
+    assert_eq!(w.s.story.beats[1].action, "Changed by an agent.");
+    assert_eq!(w.s.note, "Updated from outside");
+}
+
+#[test]
+fn a_new_story_and_script_are_made_from_the_window() {
+    let t = Temp::new("making");
+    let mut w = Screenless::open(&t.0);
+    w.click("Start a story");
+    w.write("First one");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!((w.s.story.name.as_str(), w.s.ask.is_none()), ("First one", true));
+    w.key(Key::N, CTRL);
+    w.write("It begins.");
+    w.click("+ New script");
+    w.write("Main");
+    w.click("Create");
+    assert_eq!((w.s.screen, w.s.script.panels.len()), (Screen::Script, 1));
+    assert_eq!(w.s.script.panels[0].text, "It begins.");
+}
+
+#[test]
+fn words_are_kept_when_the_disk_refuses() {
+    let t = sample("refused");
+    let mut w = Screenless::open(&t.0);
+    w.s.edit(spot("beat.action", &w.s.story.beats[0].id.clone()));
+    type_in(&mut w.s, " More.");
+    std::fs::write(key_path(&t.0, "night-tram").unwrap(), "{ broken").unwrap();
+    assert!(!w.s.save_all());
+    assert!(w.s.bad && w.s.note.starts_with("Not saved yet"));
+    assert!(w.s.story_file.dirty && w.s.story.beats[0].action.ends_with("More."));
+}
+
+#[test]
+fn a_sound_is_designed_for_its_scene_and_changed_by_hand() {
+    let t = sample("designs");
+    let mut w = Screenless::open(&t.0);
+    w.click("Boards");
+    let q = w.s.script.panels.iter().position(|q| q.lines.iter().any(Line::is_sound)).unwrap();
+    let k = w.s.script.panels[q].lines.iter().position(Line::is_sound).unwrap();
+    let (page, panel) = (w.s.script.panels[q].page.clone(), w.s.script.panels[q].id.clone());
+    w.s.pick_page(&page);
+    w.s.pick_panel(&panel);
+    w.frame(vec![]);
+    w.click("Design for this scene");
+    let id = w.s.script.panels[q].lines[k].design.clone();
+    let made = w.s.script.design(&id).expect("the sound has a design").clone();
+    w.s.line = Some(k);
+    w.frame(vec![]);
+    w.click("Edit design");
+    assert_eq!((w.s.screen, w.s.design.as_str()), (Screen::Designs, id.as_str()));
+    w.click("Wave");
+    w.click("Hand");
+    let now = w.s.script.design(&id).unwrap().clone();
+    assert_eq!((now.shape.as_str(), now.font.as_str()), ("wave", "hand"));
+    w.s.sync();
+    w.s.sync();
+    assert_eq!(load_script(&t.0, "night-tram/main").unwrap().design(&id), Some(&now));
+    w.key(Key::Z, CTRL);
+    w.key(Key::Z, CTRL);
+    assert_eq!(w.s.script.design(&id), Some(&made));
+    w.click("New balloon");
+    w.write("Ghost");
+    assert_eq!(w.s.script.designs.last().unwrap().name.trim_start_matches("New balloon"), "Ghost");
+    w.click("Delete design");
+    assert!(w.s.script.designs.iter().all(|d| d.is_sound()));
+}

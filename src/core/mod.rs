@@ -1,0 +1,32 @@
+//! Stories, scripts, lettering and drawing. Values in, values out: nothing here touches the disk or the screen.
+
+pub mod character;
+pub mod check;
+pub mod design;
+pub mod letter;
+pub mod merge;
+pub mod model;
+pub mod pdf;
+pub mod raster;
+pub mod script;
+pub mod story;
+pub mod sup;
+pub mod ttf;
+pub mod views;
+
+#[cfg(test)]
+mod tests;
+
+pub use character::*;
+pub use check::*;
+pub use design::*;
+pub use letter::*;
+pub use merge::*;
+pub use model::*;
+pub use pdf::*;
+pub use raster::*;
+pub use script::*;
+pub use story::*;
+pub use sup::*;
+pub use ttf::*;
+pub use views::*;

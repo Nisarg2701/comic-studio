@@ -1,0 +1,374 @@
+//! The look: press black, real paper, and process inks that each mean one thing.
+
+use super::state::*;
+use eframe::egui;
+use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
+use egui::{
+    Color32, CornerRadius, FontFamily, FontId, Frame, Id, Key, Label, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
+    accesskit::Role, pos2, vec2,
+};
+use std::sync::Arc;
+
+pub const INK: Color32 = hex(0xE9E6DF);
+pub const SOFT: Color32 = hex(0xB9BAC1);
+pub const MUTED: Color32 = hex(0x8B8D96);
+pub const DIM: Color32 = hex(0x858791);
+pub const GROUND: Color32 = hex(0x111216);
+pub const RAIL: Color32 = hex(0x0B0C0F);
+pub const SIDE: Color32 = hex(0x16171C);
+pub const CONTROL: Color32 = hex(0x24262E);
+pub const CHOSEN: Color32 = hex(0x2B2E38);
+pub const RAISED: Color32 = hex(0x1C1E25);
+pub const EDGE: Color32 = hex(0x363944);
+pub const PAPER: Color32 = hex(0xF3EEE2);
+pub const CYAN: Color32 = hex(0x35B6DC);
+pub const MAGENTA: Color32 = hex(0xE8478B);
+pub const YELLOW: Color32 = hex(0xFFD21F);
+pub const NONE: Color32 = Color32::TRANSPARENT;
+
+pub const fn hex(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Font {
+    Talk,
+    Bold,
+    Head,
+    Mono,
+}
+
+impl Font {
+    pub fn family(self) -> FontFamily {
+        match self {
+            Font::Talk => FontFamily::Proportional,
+            Font::Mono => FontFamily::Monospace,
+            Font::Bold => FontFamily::Name("bold".into()),
+            Font::Head => FontFamily::Name("head".into()),
+        }
+    }
+}
+
+/// How a text looks. `lh` is its line height.
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub size: f32,
+    pub lh: f32,
+    pub font: Font,
+    pub color: Color32,
+}
+
+pub const PLAIN: Look = Look { size: 14.0, lh: 21.0, font: Font::Talk, color: INK };
+pub const SMALL: Look = Look { size: 13.0, lh: 19.0, font: Font::Talk, color: MUTED };
+pub const LABEL: Look = Look { size: 12.0, lh: 17.0, font: Font::Talk, color: MUTED };
+pub const HEADING: Look = Look { size: 20.0, lh: 26.0, font: Font::Head, color: INK };
+
+impl Look {
+    pub fn of(self, color: Color32) -> Look {
+        Look { color, ..self }
+    }
+    pub fn size(self, size: f32, lh: f32) -> Look {
+        Look { size, lh, ..self }
+    }
+    pub fn head(self) -> Look {
+        Look { font: Font::Head, ..self }
+    }
+    pub fn format(self) -> TextFormat {
+        TextFormat { font_id: FontId::new(self.size, self.font.family()), color: self.color, line_height: Some(self.lh), valign: egui::Align::Center, ..Default::default() }
+    }
+    pub fn job(self, text: &str, w: f32) -> LayoutJob {
+        let mut job = LayoutJob::single_section(text.into(), self.format());
+        job.wrap.max_width = w;
+        job
+    }
+}
+
+/// Text that cannot be edited, wrapped to the space there is.
+pub fn para(ui: &mut Ui, text: &str, look: Look) {
+    let w = ui.available_width();
+    ui.add(Label::new(look.job(text, w)).wrap());
+}
+
+pub fn heading(ui: &mut Ui, text: &str) {
+    ui.add_space(4.0);
+    para(ui, text, HEADING);
+}
+
+/// One line, cut with an ellipsis when it is wider than `w`.
+pub fn fit(ui: &mut Ui, text: &str, w: f32, look: Look) {
+    let mut job = look.job(text.lines().next().unwrap_or(""), w);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.add(Label::new(g));
+}
+
+/// A piece of a row with a fixed width.
+pub fn cell(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(vec2(w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(w);
+        add(ui);
+    });
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Btn {
+    Plain,
+    On,
+    Quiet,
+    Main,
+}
+
+pub fn on(yes: bool) -> Btn {
+    if yes { Btn::On } else { Btn::Plain }
+}
+
+pub fn btn(ui: &mut Ui, label: &str, kind: Btn) -> bool {
+    let look = Look {
+        size: 13.0,
+        lh: 17.0,
+        font: if kind == Btn::Main { Font::Bold } else { Font::Talk },
+        color: if kind == Btn::Main {
+            GROUND
+        } else if kind == Btn::Quiet {
+            MUTED
+        } else {
+            INK
+        },
+    };
+    let mut job = look.job(label, (ui.max_rect().width() - 20.0).max(60.0));
+    job.wrap.max_rows = 1;
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    let (r, out) = ui.allocate_exact_size(g.size() + vec2(20.0, 10.0), Sense::click());
+    out.widget_info(|| WidgetInfo::selected(Role::Button, true, kind == Btn::On, label));
+    let (rest, over, down) = match kind {
+        Btn::Main => (YELLOW, hex(0xFFE05E), hex(0xE8BD10)),
+        Btn::On => (hex(0x3A3D49), hex(0x323541), hex(0x434755)),
+        Btn::Quiet => (NONE, hex(0x323541), hex(0x434755)),
+        Btn::Plain => (CONTROL, hex(0x323541), hex(0x434755)),
+    };
+    let fill = if out.is_pointer_button_down_on() {
+        down
+    } else if out.hovered() {
+        over
+    } else {
+        rest
+    };
+    let edge = if out.has_focus() {
+        Stroke::new(2.0, CYAN)
+    } else if kind == Btn::On {
+        Stroke::new(1.0, YELLOW)
+    } else {
+        Stroke::NONE
+    };
+    ui.painter().rect(r, 4.0, fill, edge, StrokeKind::Inside);
+    ui.painter().galley(r.min + vec2(10.0, 5.0), g, look.color);
+    out.clicked()
+}
+
+/// Buttons in rows no wider than the space there is. Gives back what the pressed one stands for.
+pub fn flow<L: AsRef<str>, T: Clone>(ui: &mut Ui, items: &[(L, Btn, T)]) -> Option<T> {
+    let mut out = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for (label, kind, what) in items {
+            if btn(ui, label.as_ref(), *kind) {
+                out = Some(what.clone());
+            }
+        }
+    });
+    out
+}
+
+/// A block that can be clicked, with other things in it. `label` is what a screen reader says.
+pub fn block(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, label: &str, fill: Color32, over: Color32, pad: Margin, add: impl FnOnce(&mut Ui)) -> Response {
+    let w = ui.available_width();
+    let out = ui.scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
+        let r = ui.response();
+        let edge = if r.has_focus() { Stroke::new(1.0, CYAN) } else { Stroke::NONE };
+        Frame::new().fill(if r.contains_pointer() { over } else { fill }).stroke(edge).corner_radius(4.0).inner_margin(pad).show(ui, |ui| {
+            ui.set_width(w - pad.leftf() - pad.rightf() - 2.0 * edge.width);
+            add(ui);
+        });
+    });
+    out.response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    out.response
+}
+
+pub fn field_id(p: &Spot) -> Id {
+    Id::unique(("field", p))
+}
+
+/// An editable text as wide as the space there is. `boxed` draws the field even when nobody is typing in it.
+pub fn edit_box(ui: &mut Ui, s: &mut State, p: Spot, look: Look, boxed: bool, hint: &str) {
+    let id = field_id(&p);
+    let mine = s.ed.spot == p;
+    let typing = mine && !s.ed.arrive && ui.memory(|m| m.has_focus(id));
+    let mut text = if mine { s.ed.text.clone() } else { s.value(&p) };
+    let mut frame = Frame::new();
+    if boxed || typing {
+        frame = frame.fill(GROUND).stroke(Stroke::new(1.0, if typing { YELLOW } else { EDGE })).corner_radius(4.0).inner_margin(Margin::symmetric(9, 6));
+    }
+    let mut lay = |ui: &Ui, t: &dyn egui::TextBuffer, w: f32| -> Arc<egui::Galley> { ui.fonts_mut(|f| f.layout_job(look.job(t.as_str(), w))) };
+    let ghost = RichText::new(hint).font(FontId::new(look.size, look.font.family())).color(DIM).line_height(Some(look.lh));
+    let special_tab = ["beat.action", "beat.lines", "panel.text", "panel.lines"].contains(&p.name);
+    let mut out =
+        TextEdit::multiline(&mut text).id(id).frame(frame).desired_width(ui.available_width()).desired_rows(1).lock_focus(special_tab).hint_text(ghost).layouter(&mut lay).show(ui);
+    let r = &out.response.response;
+    r.widget_info(|| WidgetInfo { label: Some(hint.into()), ..WidgetInfo::text_edit(true, &text, &text, hint) });
+    let caret = out.cursor_range.map(|c| c.primary.index.0).map(|n| text.char_indices().nth(n).map_or(text.len(), |(b, _)| b));
+    // While another field waits for the keyboard, the one that still has it must not take the edit back.
+    if ui.memory(|m| m.has_focus(id)) && (mine || !s.ed.focus || r.gained_focus() || r.changed()) {
+        if !mine {
+            s.clicked_into(p);
+        }
+        s.ed.caret = caret.unwrap_or(s.ed.caret);
+        if r.changed() {
+            s.typed(text, caret.unwrap_or(0));
+        }
+    } else if mine && s.ed.focus {
+        s.ed.focus = false;
+        r.request_focus();
+        r.scroll_to_me(None);
+        out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(text.chars().count()))));
+        out.state.store(ui.ctx(), id);
+    }
+}
+
+/// The keys that work everywhere, taken before any field sees them.
+pub fn keys(s: &mut State, ctx: &egui::Context) {
+    use egui::Modifiers as M;
+    let press = |m: M, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+    let id = field_id(&s.ed.spot);
+    let typing = !s.ed.spot.name.is_empty() && ctx.memory(|m| m.has_focus(id));
+    if typing {
+        let left = press(M::COMMAND, Key::Enter) && s.enter(true) || !s.ed.spot.long() && press(M::NONE, Key::Enter) && s.enter(false);
+        if left && field_id(&s.ed.spot) != id {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        if ["beat.action", "beat.lines", "panel.text", "panel.lines"].contains(&s.ed.spot.name) && press(M::NONE, Key::Tab) {
+            s.tab();
+        }
+    }
+    if press(M::NONE, Key::Escape) {
+        s.leave();
+        s.ask = None;
+        ctx.memory_mut(|m| m.surrender_focus(id));
+    }
+    if s.ask.is_some() || s.root.is_empty() {
+        return;
+    }
+    let beats = s.screen == Screen::Beats;
+    let one = |s: &mut State, what: &str| {
+        if beats {
+            s.beat_do(what)
+        } else if matches!(s.screen, Screen::Script | Screen::Boards) {
+            s.panel_do(what)
+        }
+    };
+    // The longer chord first: a plain Ctrl+Z would also answer to Ctrl+Shift+Z.
+    if press(M::COMMAND | M::SHIFT, Key::Z) || press(M::COMMAND, Key::Y) {
+        s.todo.push(Job::Redo);
+    }
+    if press(M::COMMAND, Key::Z) {
+        s.todo.push(Job::Undo);
+    }
+    if press(M::COMMAND, Key::S) {
+        s.todo.push(Job::Save);
+    }
+    if press(M::COMMAND, Key::F) {
+        s.set_agent(false);
+        s.go(Screen::Find);
+    }
+    if press(M::COMMAND, Key::E) {
+        s.set_agent(!s.agent);
+    }
+    if press(M::COMMAND, Key::PageDown) {
+        s.page_do("next");
+    }
+    if press(M::COMMAND, Key::PageUp) {
+        s.page_do("back");
+    }
+    if s.agent {
+        return;
+    }
+    if press(M::COMMAND, Key::N) {
+        one(s, "add");
+    }
+    if press(M::ALT, Key::ArrowUp) {
+        one(s, "up");
+    }
+    if press(M::ALT, Key::ArrowDown) {
+        one(s, "down");
+    }
+}
+
+/// A number from `lo` to `hi` on a line. `label` is for a screen reader.
+pub fn slider(ui: &mut Ui, label: &str, n: i64, lo: i64, hi: i64) -> Option<i64> {
+    let w = ui.available_width();
+    let (r, out) = ui.allocate_exact_size(vec2(w, 18.0), Sense::click_and_drag());
+    out.widget_info(|| WidgetInfo::slider(true, n as f64, label));
+    ui.painter().rect_filled(Rect::from_min_size(r.min + vec2(0.0, 7.0), vec2(w, 4.0)), 2.0, EDGE);
+    let part = (n - lo) as f32 / (hi - lo) as f32;
+    ui.painter().circle_filled(pos2(r.min.x + 7.0 + part.clamp(0.0, 1.0) * (w - 14.0), r.center().y), 7.0, if out.has_focus() { CYAN } else { YELLOW });
+    if out.has_focus() {
+        let by = ui.input(|i| i.num_presses(Key::ArrowRight) as i64 - i.num_presses(Key::ArrowLeft) as i64);
+        if by != 0 {
+            return Some((n + by * ((hi - lo) / 20).max(1)).clamp(lo, hi));
+        }
+    }
+    let p = out.interact_pointer_pos().filter(|_| out.is_pointer_button_down_on())?;
+    Some(lo + (((p.x - r.min.x - 7.0) / (w - 14.0)).clamp(0.0, 1.0) * (hi - lo) as f32).round() as i64).filter(|m| *m != n)
+}
+
+pub fn outline(ui: &Ui, r: Rect, t: f32, color: Color32) {
+    ui.painter().rect_stroke(r, CornerRadius::ZERO, Stroke::new(t, color), StrokeKind::Inside);
+}
+
+/// The fonts that ship with Windows, and the page font in case one is missing.
+pub fn window_fonts() -> egui::FontDefinitions {
+    let dir = std::env::var("SystemRoot").unwrap_or("C:/Windows".into()) + "/Fonts";
+    let spare = crate::store::app_dir() + "/fonts/ComicNeue-Bold.ttf";
+    let mut out = egui::FontDefinitions::empty();
+    let mut add = |name: &str, path: &str, coords: &[(&[u8; 4], f32)]| {
+        let Ok(bytes) = std::fs::read(path) else { return false };
+        let mut data = egui::FontData::from_owned(bytes);
+        data.tweak.coords = egui::epaint::text::VariationCoords::new(coords.iter().copied());
+        out.font_data.insert(name.into(), Arc::new(data));
+        true
+    };
+    add("talk", &format!("{dir}/segoeui.ttf"), &[]);
+    add("bold", &format!("{dir}/seguisb.ttf"), &[]);
+    add("head", &format!("{dir}/bahnschrift.ttf"), &[(b"wght", 600.0), (b"wdth", 87.5)]);
+    if !add("mono", &format!("{dir}/CascadiaMono.ttf"), &[]) {
+        add("mono", &format!("{dir}/consola.ttf"), &[]);
+    }
+    add("hindi", &format!("{dir}/Nirmala.ttc"), &[]);
+    add("signs", &format!("{dir}/seguisym.ttf"), &[]);
+    if out.font_data.is_empty() {
+        let mut add_spare = |bytes| out.font_data.insert("talk".into(), Arc::new(egui::FontData::from_owned(bytes)));
+        std::fs::read(spare).ok().and_then(&mut add_spare);
+    }
+    for (font, name) in [(Font::Talk, "talk"), (Font::Bold, "bold"), (Font::Head, "head"), (Font::Mono, "mono")] {
+        let list = [name, "talk", "hindi", "signs"].iter().filter(|n| out.font_data.contains_key(**n)).map(|n| n.to_string()).collect();
+        out.families.insert(font.family(), list);
+    }
+    out
+}
+
+pub fn set_style(ctx: &egui::Context) {
+    ctx.set_fonts(window_fonts());
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.all_styles_mut(|st| {
+        st.interaction.selectable_labels = false;
+        st.spacing.item_spacing = vec2(6.0, 6.0);
+        let v = &mut st.visuals;
+        v.panel_fill = GROUND;
+        v.window_fill = SIDE;
+        v.extreme_bg_color = GROUND;
+        v.selection.bg_fill = hex(0x2D4F63);
+        v.selection.stroke = Stroke::new(1.0, INK);
+        v.text_cursor.stroke = Stroke::new(2.0, YELLOW);
+        v.override_text_color = None;
+    });
+}
