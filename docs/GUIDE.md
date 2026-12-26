@@ -14,6 +14,7 @@ This is the finished page.
 - Drag a balloon to place it. Drag the pink dot to aim its tail.
 - Use the slider for size, **No tail** for a plain bubble, **Join to last** to link two balloons.
 - **Choose picture** puts art in the panel. Drag it to move it and turn the wheel to zoom.
+- **Remove sparkles** paints out the small star an image tool leaves in the lower right corner of a picture. Check the result: something pale and star shaped in the art can be taken for one.
 - **Pencil** sketches in a panel.
 - Pick a panel layout, or type your own: `a a b / c c c`.
 - **All pages** shows the book as it opens, page 1 on the right.
@@ -35,6 +36,8 @@ Text in sections, reference photos, and every beat and panel the character appea
 
 ## Export
 Finished pages as PDF or PNG, the script as PDF, Markdown or Superscript, beats and character sheets as Markdown.
+
+**This page for print** sharpens the lines with [Upscayl](https://upscayl.org), a free app that runs on your own graphics card, and writes a JPG at 300 dots per inch. It takes about half a minute a page and needs Upscayl installed. If graphics jobs take turns on your PC, put the command that starts them in `graphics_gate`, a list, in `comic-settings.json`.
 
 ## Human and Agent
 The switch at the top right shows any screen as the exact text an agent reads, with the command that prints it. In **Settings**, **Copy MCP settings** gives you what to paste into your agent's settings. What an agent changes appears within about a second, and what you are typing stays.

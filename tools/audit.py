@@ -122,6 +122,11 @@ for k, v in {"size": "99999999999999999999", "width": "-1", "force": "nan", "let
     jobs.append((refuse, f"design {k} {v}", "design-add", {"script": "sample/main", "kind": "sound", "name": "Bad", k: v}))
 jobs += [(refuse, "design of no kind", "design-add", dict(script="sample/main", kind="x", name="Bad")), (refuse, "no such design", "line-design", dict(script="sample/main", panel="1.1", line="1", design="../x")),
          (refuse, "scene of no panel", "design-scene", dict(script="sample/main", on="99.99"))]
+clean = dict(file=write("clean.png", ok), out=os.path.join(work, "cleaned.png"))
+for k, v in {"stars": "1,2", "boxes": "a", "look": "9" * 400, "only": "-1", "grid": "maybe", "out": os.path.join(data, "x.png"), "file": work}.items():
+    jobs.append((refuse, f"clean {k}", "picture-clean", {**clean, k: v}))
+jobs += [(survive, "clean far away", "picture-clean", {**clean, "stars": "100000,-100000,100000", "boxes": "99999,99999,-99999,-99999"}), (refuse, "too many marks", "picture-clean", {**clean, "stars": "/".join(["1,1,1"] * 101)}),
+         (refuse, "clean a panel with no picture", "panel-clean", dict(script="sample/main", panel="1.1")), (refuse, "band of nothing", "picture-band", dict(clean, words=clean["file"], area="5,5,1,1"))]
 with ThreadPoolExecutor(6) as pool:
     list(pool.map(lambda j: j[0](j[1], j[2], **j[3]), jobs))
 

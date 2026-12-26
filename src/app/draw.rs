@@ -854,13 +854,20 @@ fn board_side(ui: &mut Ui, s: &mut State) {
         para(ui, "Picture", LABEL);
         let mut pics = vec![(if q.image.is_empty() { "Choose picture" } else { "Change picture" }, Btn::Plain, "choose")];
         if !q.image.is_empty() {
-            pics.extend([("Zoom in", Btn::Plain, "in"), ("Zoom out", Btn::Plain, "out"), ("Fill panel", Btn::Plain, "fit"), ("Remove", Btn::Quiet, "clear")]);
+            pics.extend([
+                ("Zoom in", Btn::Plain, "in"),
+                ("Zoom out", Btn::Plain, "out"),
+                ("Fill panel", Btn::Plain, "fit"),
+                ("Remove sparkles", Btn::Plain, "clean"),
+                ("Remove", Btn::Quiet, "clear"),
+            ]);
         }
         if !q.sketch.is_empty() {
             pics.push(("Rub out sketch", Btn::Quiet, "rub"));
         }
         match flow(ui, &pics) {
             Some("choose") => s.todo.push(Job::Picture),
+            Some("clean") => s.todo.push(Job::Clean),
             Some("in") => s.zoom(15),
             Some("out") => s.zoom(-15),
             Some(what) => s.panel_do(what),
@@ -1636,6 +1643,7 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                         ("Finished pages, PDF", Btn::Main, "pages"),
                         ("This page, PNG", Btn::Plain, "png"),
                         ("Every page, PNG", Btn::Plain, "all png"),
+                        ("This page for print, JPG", Btn::Plain, "print"),
                         ("Script, PDF", Btn::Plain, "pdf"),
                         ("Script, Markdown", Btn::Plain, "md"),
                         ("Superscript, .sup", Btn::Plain, "sup"),

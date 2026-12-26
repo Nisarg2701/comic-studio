@@ -37,9 +37,11 @@ The Agent view does not imitate the command line. It runs the same function `com
 
 `core/design.rs` holds designs for sounds and balloons: their shapes, and the rules that choose one from a line's words and the colours of the art behind it. No AI is involved. `fit_scene` in `store/page.rs` reads those colours from the page as drawn, for the window and the command line alike.
 
+`core/clean.rs` repairs pictures: it finds and paints out sparkle marks, and letters a glowing band. Its results match OpenCV's Telea inpainting to within a few levels of grey. A repaired panel picture is a new file in `media/`; the old one stays.
+
 ## Offline
 
-No networking package is in the build. `tools/audit.py` checks that, then runs both programs and checks that neither holds a socket.
+No networking package is in the build. `tools/audit.py` checks that, then runs both programs and checks that neither holds a socket. Upscayl, for pages for print, is a separate program started only when asked.
 
 ## Checks
 

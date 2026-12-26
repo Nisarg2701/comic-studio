@@ -54,15 +54,18 @@ pub fn media_names(root: &str) -> Vec<String> {
 
 /// Copies a JPG or PNG into the data folder and returns its new name, which depends only on its content.
 pub fn add_media(root: &str, from: &str) -> Res<String> {
-    let b = read_file(from, MAX_MEDIA)?;
+    put_media(root, &read_file(from, MAX_MEDIA)?)
+}
+
+pub fn put_media(root: &str, b: &[u8]) -> Res<String> {
     // Opened once in full, so a damaged or oversized picture is turned away here and not on some later page.
-    open_picture(&b, 0)?;
-    let end = if picture_kind(&b) == Some(ImageFormat::Png) { "png" } else { "jpg" };
-    let name = format!("{}.{end}", &blake3::hash(&b).to_hex()[..16]);
+    open_picture(b, 0)?;
+    let end = if picture_kind(b) == Some(ImageFormat::Png) { "png" } else { "jpg" };
+    let name = format!("{}.{end}", &blake3::hash(b).to_hex()[..16]);
     let to = media_path(root, &name)?;
     if !exists(&to) {
         fs::create_dir_all(format!("{root}/media")).map_err(io_why(&to))?;
-        write_whole(&to, &b).map_err(io_why(&to))?;
+        write_whole(&to, b).map_err(io_why(&to))?;
     }
     Ok(name)
 }

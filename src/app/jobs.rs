@@ -149,6 +149,13 @@ impl State {
     /// Saves what has rested for a moment, and takes in what someone else has written.
     pub fn sync(&mut self) {
         self.tick += 1;
+        if let Some(work) = self.printing.take_if(|w| w.is_finished()) {
+            match work.join() {
+                Ok(Ok(wrote)) => self.say(format!("Exported to {wrote}")),
+                Ok(Err(e)) => self.warn(e.0),
+                Err(_) => self.warn("The page for print failed"),
+            }
+        }
         if self.root.is_empty() {
             return;
         }
@@ -251,6 +258,16 @@ impl State {
                     x.panels[i].refit();
                 });
             }
+            Job::Clean => {
+                let Some(i) = s.script.panel_index(&s.panel) else { return Ok(()) };
+                let (name, found) = clean_media(&s.root, &s.script.panels[i].image, &Repair::default())?;
+                if found.is_empty() {
+                    s.say("No sparkles found in the lower right corner");
+                    return Ok(());
+                }
+                s.change_script("", |x| x.panels[i].image = name);
+                s.say("Sparkles removed. Ctrl+Z brings the picture back.");
+            }
             Job::Scene(what) => {
                 let Some(fonts) = s.fonts.clone() else { return Ok(()) };
                 let panels = match (what, s.script.panel_index(&s.panel)) {
@@ -293,9 +310,9 @@ impl State {
                 if !s.save_all() {
                     return Ok(());
                 }
-                *s = State { fonts: s.fonts.clone(), seed: s.seed, rev: s.rev + 1, tick: s.tick, ..State::default() };
+                *s = State { fonts: s.fonts.clone(), printing: s.printing.take(), seed: s.seed, rev: s.rev + 1, tick: s.tick, ..State::default() };
                 s.open_root(&dir.to_string_lossy());
-                save_settings(&Settings { data: s.root.clone() })?;
+                save_settings(&Settings { data: s.root.clone(), ..load_settings() })?;
             }
             Job::Create => s.create_new()?,
             Job::NewVersion => {
@@ -398,12 +415,25 @@ impl State {
             return Ok(());
         }
         let kind = if format == "all png" { "png" } else { format };
-        let end = if kind == "pages" { "pdf" } else { kind };
-        let page = if format == "png" { (self.script.page_index(&self.page).unwrap_or(0) + 1).to_string() } else { String::new() };
+        let end = match kind {
+            "pages" => "pdf",
+            "print" => "jpg",
+            _ => kind,
+        };
+        let page = if matches!(format, "png" | "print") { (self.script.page_index(&self.page).unwrap_or(0) + 1).to_string() } else { String::new() };
         let of = if page.is_empty() { String::new() } else { format!(" page {page}") };
         let name = format!("{}{of}.{end}", doc.replace('@', "").replace('/', " "));
         let Some(to) = rfd::FileDialog::new().set_title("Export").set_file_name(name).add_filter(end, &[end]).save_file() else { return Ok(()) };
-        let wrote = export_doc(&self.root, &doc, kind, &to.to_string_lossy(), None, &page)?;
+        if kind == "print" {
+            if self.printing.is_some() {
+                return refuse("Another page is still being made for print");
+            }
+            let (root, to) = (self.root.clone(), to.to_string_lossy().into_owned());
+            self.printing = Some(std::thread::spawn(move || export_doc(&root, &doc, "print", &to, None, &page, &load_settings().graphics_gate)));
+            self.say("Sharpening the page for print. You can go on working.");
+            return Ok(());
+        }
+        let wrote = export_doc(&self.root, &doc, kind, &to.to_string_lossy(), None, &page, &[])?;
         self.say(format!("Exported to {wrote}"));
         Ok(())
     }

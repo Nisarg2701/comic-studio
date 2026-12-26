@@ -116,6 +116,8 @@ pub enum Job {
     CopyMcp,
     CopyCommand,
     Picture,
+    /// Takes an image tool's sparkle marks out of the panel's picture.
+    Clean,
     /// Designs one line of the chosen panel, or all of the panel or page that have no design.
     Scene(Fit),
     Photo,
@@ -204,6 +206,8 @@ pub struct State {
     pub drag_id: u64,
     pub ask: Option<Ask>,
     pub versions: Vec<(u64, String, String)>,
+    /// A page being sharpened for print, which takes about half a minute.
+    pub printing: Option<std::thread::JoinHandle<Res<String>>>,
     pub old_backups: Vec<String>,
     pub compared: u64,
     pub diff: Vec<DiffLine>,

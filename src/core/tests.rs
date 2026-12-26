@@ -450,3 +450,44 @@ fn a_cover_fills_the_page_and_an_inset_sits_over_it() {
     assert_eq!(with[..3], page_boxes(&p("", "a a / b c"), 3)[..]);
     assert!(with[3].x > with[2].x && with[3].w < with[2].w && with[3].x + with[3].w < with[2].x + with[2].w);
 }
+
+#[test]
+fn a_sparkle_is_found_and_painted_out() {
+    let paper = image::Rgb([70, 90, 80]);
+    let mut p = image::RgbImage::from_pixel(600, 400, paper);
+    let clean = p.clone();
+    assert!(!find_stars(&p, &[[0, 0, 1000, 1000]]).on.contains(&true));
+    // A star with thin points, as image tools draw it.
+    for (x, y, c) in p.enumerate_pixels_mut() {
+        let (dx, dy) = ((x as f64 - 540.0).abs(), (y as f64 - 340.0).abs());
+        if dx.powf(0.8) + dy.powf(0.8) <= 14f64.powf(0.8) {
+            *c = image::Rgb([190, 195, 192]);
+        }
+    }
+    let (m, at) = keep_patches(&find_stars(&p, &[[780, 700, 1000, 1000]]), &[]);
+    assert_eq!(at.len(), 1);
+    assert!(at[0][0] < 530 && at[0][2] > 550, "{at:?}");
+    let same = |a: &image::RgbImage| a.iter().zip(clean.iter()).all(|(a, b)| a.abs_diff(*b) <= 1);
+    assert!(same(&inpaint(&p, &m, 7)));
+    assert!(!keep_patches(&m, &[2]).0.on.contains(&true));
+    // By hand, over the edge of the picture as well.
+    assert!(same(&inpaint(&p, &mark(600, 400, &[[540, 340, 18]], &[[595, 395, 700, 700]]), 9)));
+    // A picture that is all mark, or a single dot, has nothing to copy from but must not fail.
+    for (w, h) in [(1, 1), (5, 3)] {
+        let p = image::RgbImage::from_pixel(w, h, paper);
+        let m = mark(w as usize, h as usize, &[], &[[-9, -9, 99, 99]]);
+        regrid(&p, &m, &mut inpaint(&p, &m, 9));
+        find_stars(&p, &[[0, 0, 1000, 1000]]);
+    }
+}
+
+#[test]
+fn words_follow_a_gold_band() {
+    let dark = image::Rgb([20, 20, 30]);
+    let p = image::RgbImage::from_fn(300, 200, |x, y| if (20..280).contains(&x) && (80..120).contains(&y) { image::Rgb([250, 190, 60]) } else { dark });
+    let out = letter_band(&p, &[1.0; 40 * 10], 40, [0, 0, 300, 200], 0.6).unwrap();
+    assert!(out.get_pixel(150, 100)[0] < 90, "no ink on the band");
+    assert_eq!(out.get_pixel(150, 20), &dark);
+    assert!(letter_band(&p, &[1.0; 4], 2, [0, 0, 300, 60], 0.6).is_err(), "there is no band up there");
+    assert!(letter_band(&p, &[0.0; 4], 2, [0, 0, 300, 200], 0.6).is_err(), "there are no words");
+}

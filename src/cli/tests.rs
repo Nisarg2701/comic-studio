@@ -56,6 +56,17 @@ fn every_command_in_the_table_does_its_work() {
     call("page-edit", &[k, ("page", "2"), ("title", "Bell"), ("grid", "a"), ("gutter", "#000000")]);
     assert!(try_call("page-edit", &[k, ("page", "2"), ("grid", "a b")]).is_err());
     call("panel-image", &[k, ("panel", "2.1"), ("file", &file("p.png")), ("zoom", "150")]);
+    let art = || load_script(root, "tram/main").unwrap().panels.iter().find(|q| !q.image.is_empty()).unwrap().image.clone();
+    let old = art();
+    call("panel-clean", &[k, ("panel", "2.1")]);
+    assert_eq!(art(), old, "nothing was found, so the picture stays");
+    assert_eq!(call("panel-clean", &[k, ("panel", "2.1"), ("boxes", "0,0,1,1")])["found"][0][2], 1);
+    assert!(media_names(root).contains(&old), "the old picture is kept");
+    call("picture-clean", &[("file", &file("p.png")), ("out", &file("c.png")), ("stars", "0,0,3 / 1,1,2"), ("grid", "true")]);
+    let bad = |more: (&str, &str)| try_call("picture-clean", &[("file", &file("p.png")), ("out", &file("c.png")), more]).is_err();
+    assert!(bad(("stars", "1,2")) && bad(("look", "a,b,c,d")) && bad(("only", "0")) && bad(("out", &format!("{root}/c.png"))));
+    image::RgbImage::from_pixel(60, 40, image::Rgb([250, 190, 60])).save(file("band.png")).unwrap();
+    call("picture-band", &[("file", &file("band.png")), ("words", &file("p.png")), ("out", &file("b.png")), ("area", "0,0,60,40")]);
     call("line-add", &[k, ("panel", "2.1"), ("who", "sfx"), ("text", "DING")]);
     call("line-edit", &[k, ("panel", "2.1"), ("line", "1"), ("text", "Hold tight")]);
     call("line-place", &[k, ("panel", "2.1"), ("line", "1"), ("x", "250"), ("tip_x", "300"), ("tip_y", "900")]);
@@ -113,7 +124,7 @@ fn every_command_in_the_table_does_its_work() {
 
     let used = used.into_inner();
     assert!(commands().iter().all(|c| used.contains(c.name)), "a command has no test");
-    assert_eq!(used.len(), 52);
+    assert_eq!(used.len(), 55);
 }
 
 /// Beats and scripts are separate documents: after the first draft, no command on one touches the other.
@@ -179,7 +190,7 @@ fn the_mcp_server_answers_and_stays_up() {
     assert!(out[1..3].iter().all(|a| a["error"]["code"] == -32700));
     assert_eq!(out[3]["error"]["code"], -32601);
     assert_eq!(out[4], json!({"jsonrpc": "2.0", "id": "p", "result": {}}));
-    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 52);
+    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 55);
     assert_eq!(out[6]["result"]["isError"], false);
     assert_eq!(out[7]["result"]["isError"], true);
     assert!(out[8]["result"]["content"][0]["text"].as_str().unwrap().contains("\"doc\":\"t\""));

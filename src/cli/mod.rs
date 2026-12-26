@@ -30,6 +30,9 @@ The data folder is --data, or COMIC_DATA, or the one chosen in the app.
 #[serde(default)]
 pub struct Settings {
     pub data: String,
+    /// Put before a program that uses the graphics card, for a PC where such jobs take turns.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub graphics_gate: Vec<String>,
 }
 
 fn settings_path() -> String {

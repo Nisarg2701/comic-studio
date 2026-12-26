@@ -2,6 +2,7 @@
 
 pub mod character;
 pub mod check;
+pub mod clean;
 pub mod design;
 pub mod letter;
 pub mod merge;
@@ -19,6 +20,7 @@ mod tests;
 
 pub use character::*;
 pub use check::*;
+pub use clean::*;
 pub use design::*;
 pub use letter::*;
 pub use merge::*;

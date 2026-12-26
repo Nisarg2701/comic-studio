@@ -24,7 +24,7 @@ info | Where the data is and what is in it: stories, scripts, characters. |
 show | Read a document as text with ids. This is what the Agent view in the window shows. | *doc=story id, story/script, or @character; at=only this section, beat, page or panel (id or printed number), or designs for a script's designs
 search | Find text in every beat, panel and character sheet, in any case. | *text=what to look for; doc=only in this document
 validate | List problems: broken links, wrong grids, crowded balloons, dashes in dialogue. | doc=only this document
-export | Write a document as Markdown, PDF, Superscript or JSON. | *doc=story id, story/script, or @character; *format=md, pdf, sup, json, pages for a PDF of finished pages, or png; *out=file to write; version=saved version number, for a script; page=only this page, for pages and png
+export | Write a document as Markdown, PDF, Superscript, JSON or finished pages. | *doc=story id, story/script, or @character; *format=md, pdf, sup, json, pages for a PDF of finished pages, png, or print for JPG pages sharpened with Upscayl; *out=file to write; version=saved version number, for a script; page=only this page, for pages, png and print
 story-new | Start a storyboard, empty or from a numbered Markdown file. | *name=its name; file=Markdown file to read
 story-edit | Change a storyboard's own fields. | *story=story id; name=; title=; status=; intro=
 story-order | Set the order stories are listed in. | *stories=story ids, separated by commas
@@ -54,6 +54,7 @@ panel-merge | Merge a panel into the one before it on the page. | *script=story/
 panel-move | Move a panel one place earlier or later. | *script=story/script; *panel=panel id or page.panel; *way=earlier or later
 panel-delete | Delete a panel. | *script=story/script; *panel=panel id or page.panel
 panel-image | Put a picture in a panel, or take it out. | *script=story/script; *panel=panel id or page.panel; file=JPG or PNG to copy in, or empty to take the picture out; zoom=100 to 400 percent; pan_x=-1000 to 1000; pan_y=-1000 to 1000
+panel-clean | Take the sparkle marks an image tool left out of a panel's picture. Look at the page afterwards: pale art can be mistaken for a mark. | *script=story/script; *panel=panel id or page.panel; look=more places to search, as left,top,right,bottom in thousandths of the picture with / between places; stars=marks to take out where you say, as middle x,middle y,half width in pixels with / between them; boxes=boxes to take out, as left,top,right,bottom in pixels with / between them; only=numbers of the found patches to repair, separated by commas; grid=true to draw the lines of grid paper back through
 line-add | Add a balloon, caption or sound to a panel. | *script=story/script; *panel=panel id or page.panel; *text=words; who=speaker, CAPTION, SFX or NOTE; mod=how it is said; at=place in reading order, from 1
 line-edit | Change the words of a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; text=; who=; mod=
 line-delete | Remove a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1
@@ -70,6 +71,8 @@ character-new | Add a character sheet, empty or from a Markdown file. | *name=; 
 character-edit | Change a character's own fields. | *character=character id; name=; title=; aliases=other names, separated by commas; intro=
 character-section | Add or change a section of a character sheet. | *character=character id; section=section id, or empty for a new one; title=; text=; delete=true to remove it
 character-photo | Add a reference photo, change its caption or take it off the sheet. | *character=character id; file=JPG or PNG to copy in; photo=number of the photo, from 1; caption=; delete=true to take it off
+picture-clean | Take the sparkle marks an image tool left out of a picture file. The answer says where they were. | *file=JPG or PNG to read; *out=PNG to write; look=more places to search, as left,top,right,bottom in thousandths of the picture with / between places; stars=marks to take out where you say, as middle x,middle y,half width in pixels with / between them; boxes=boxes to take out, as left,top,right,bottom in pixels with / between them; only=numbers of the found patches to repair, separated by commas; grid=true to draw the lines of grid paper back through
+picture-band | Letter words along a glowing gold band in a picture file, following its curve. | *file=JPG or PNG to read; *words=PNG of the words on a transparent background; *out=PNG to write; *area=where the band is, as left,top,right,bottom in pixels; fill=how much of the band's height the words take, 10 to 100 percent
 backups | List the automatic backups of a document. | *doc=story id, story/script, or @character
 restore | Put a backup back. What is there now is backed up first. | *doc=story id, story/script, or @character; *backup=name from backups
 ";
@@ -317,6 +320,7 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
     let base = encode(&s);
     let mut ids = seed();
     let mut made = String::new();
+    let mut patches = None;
     let (mut p, mut q, mut k) = (0, 0, 0);
     if a.has("page") {
         p = s.find_page(&a.line("page"))?;
@@ -406,6 +410,14 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
             if a.has("pan_y") {
                 x.pan_y = a.int("pan_y", -1000, 1000)?;
             }
+        }
+        "panel-clean" => {
+            if s.panels[q].image.is_empty() {
+                return refuse("that panel has no picture");
+            }
+            let (name, found) = clean_media(root, &s.panels[q].image, &repair(a)?)?;
+            s.panels[q].image = name;
+            patches = Some(found);
         }
         "line-add" => {
             let at = a.nth("at", s.panels[q].lines.len())?;
@@ -498,7 +510,32 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
         (_, Some(i)) => (i + 1).to_string(),
         _ => String::new(),
     };
-    Ok(answer(&[("doc", key.into()), ("id", made.into()), ("number", number.into()), ("clashes", r.clashes.join("\n").into())]))
+    Ok(answer(
+        &[("doc", key.into()), ("id", made.into()), ("number", number.into()), ("clashes", r.clashes.join("\n").into())]
+            .into_iter()
+            .chain(patches.map(|p| ("found", json!(p))))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// Groups of `N` whole numbers, with / between groups.
+fn groups<const N: usize>(a: &Args, name: &str) -> Res<Vec<[i64; N]>> {
+    let t = a.line(name);
+    let one = |g: &str| {
+        let v: Vec<i64> = g.split(',').map(|n| n.trim().parse::<i64>().ok().filter(|n| n.abs() <= 100_000)).collect::<Option<_>>()?;
+        <[i64; N]>::try_from(v).ok()
+    };
+    if t.is_empty() {
+        return Ok(vec![]);
+    }
+    let all: Option<Vec<_>> = t.split('/').map(one).collect();
+    all.filter(|v| v.len() <= 100).map_or_else(|| refuse(format!("{name} takes {N} whole numbers for each place, such as {}", ["10"; N].join(","))), Ok)
+}
+
+fn repair(a: &Args) -> Res<Repair> {
+    let only = a.list("only").iter().map(|n| n.parse().ok().filter(|n| *n > 0)).collect::<Option<_>>();
+    let Some(only) = only else { return refuse("only takes the numbers of patches, from 1") };
+    Ok(Repair { look: groups(a, "look")?, stars: groups(a, "stars")?, boxes: groups(a, "boxes")?, only, grid: a.yes("grid")? })
 }
 
 fn find_remark(s: &Script, a: &Args) -> Res<usize> {
@@ -743,7 +780,15 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
         "validate" => answer(&[("issues", json!(issues(root, &doc)))]),
         "export" => {
             let v = if a.line("version").is_empty() { None } else { Some(version("version")?) };
-            answer(&[("wrote", export_doc(root, &doc, &a.line("format"), &a.line("out"), v, &a.line("page"))?.into())])
+            answer(&[("wrote", export_doc(root, &doc, &a.line("format"), &a.line("out"), v, &a.line("page"), &super::load_settings().graphics_gate)?.into())])
+        }
+        "picture-clean" => answer(&[("wrote", a.line("out").into()), ("found", json!(clean_file(root, &a.line("file"), &a.line("out"), &repair(a)?)?))]),
+        "picture-band" => {
+            let area = groups(a, "area")?;
+            let [area] = area[..] else { return refuse("area takes one place") };
+            let fill = if a.has("fill") { a.num("fill", 10, 100)? } else { 62 };
+            band_file(root, &a.line("file"), &a.line("words"), &a.line("out"), area, fill as f64 / 100.0)?;
+            answer(&[("wrote", a.line("out").into())])
         }
         "story-new" => answer(&[("doc", new_story(root, &a.line("name"), &a.line("file"))?.into())]),
         "story-order" => {

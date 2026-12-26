@@ -1,6 +1,8 @@
 """Everything a change must pass: format, lint, tests and a build of both programs into dist/. Stops at the first problem.
     python tools/verify.py
 """
+import contextlib
+import glob
 import os
 import shutil
 import subprocess
@@ -32,5 +34,12 @@ os.makedirs(f"{ROOT}/dist/fonts", exist_ok=True)
 for f in os.listdir(f"{ROOT}/fonts"):
     shutil.copy2(f"{ROOT}/fonts/{f}", f"{ROOT}/dist/fonts/{f}")
 for f in ("comic.exe", "ComicStudio.exe"):
-    shutil.copyfile(f"{ROOT}/target/release/{f}", f"{ROOT}/dist/{f}")
+    to = f"{ROOT}/dist/{f}"
+    # A program that is running, such as the MCP server of an open agent, cannot be replaced, but it can be renamed.
+    for old in glob.glob(f"{to}.old*"):
+        with contextlib.suppress(OSError):
+            os.remove(old)
+    if os.path.exists(to):
+        os.rename(to, f"{to}.old{time.time_ns()}")
+    shutil.copyfile(f"{ROOT}/target/release/{f}", to)
 print("dist is ready")

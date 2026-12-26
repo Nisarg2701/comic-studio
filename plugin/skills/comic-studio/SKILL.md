@@ -26,6 +26,8 @@ Use the `comic-studio` MCP tools for every read and change. Never edit the files
 - For your own, use `design-add`, then `line-design`. The shape, tilt and colour should come from what makes the sound in that scene, so two different sounds should not share one design.
 - Place lines with `line-place`. Keep them off faces and hands, in reading order from the top left, with the tail toward the mouth.
 - **Look at the finished page**: `export` with `format` `png`, `page` and an `out` file in a temporary folder, open the picture, and fix what covers the art or runs together.
+- **Clean generated art**: `panel-clean` for a picture in a panel, `picture-clean` for a file. Both look in the lower right corner by themselves; use `stars`, `boxes` and `grid` for marks they miss, and `only` to skip a wrong find. Always look at the result.
+- **Pages for print**: `export` with `format` `print`, one `page` at a time. Each takes about half a minute. Only the user decides when a page is final.
 
 ## Pages
 Each panel has one letter in the page's `grid`, such as `a a b / c d d`, with row heights in `rh`. `book` can hold `bleed` (one panel fills the page) or `inset` (the last panel sits small in the lower right corner).
