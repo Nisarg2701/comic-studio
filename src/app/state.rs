@@ -1041,7 +1041,7 @@ impl State {
             return;
         }
         self.line = None;
-        let Some((i, r)) = on.into_iter().find_map(|i| self.box_of(i).filter(|r| r.holds(x, y)).map(|r| (i, r))) else {
+        let Some((i, r)) = on.into_iter().rev().find_map(|i| self.box_of(i).filter(|r| r.holds(x, y)).map(|r| (i, r))) else {
             self.panel.clear();
             return;
         };

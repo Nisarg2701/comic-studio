@@ -6,7 +6,7 @@ use super::*;
 pub const PAGE_W: f64 = 1911.0;
 pub const PAGE_H: f64 = 2560.0;
 const LIVE: Cell = Cell { x: 41.0, y: 45.0, w: 1828.0, h: 2470.0 };
-const GUTTER: f64 = 44.0;
+pub const GUTTER: f64 = 44.0;
 pub const BORDER: f64 = 10.0;
 
 pub type Pt = (f64, f64);
@@ -63,7 +63,16 @@ impl Cell {
 
 /// The panel boxes of page `p`, in page units.
 pub fn page_boxes(p: &Page, n: usize) -> Vec<Cell> {
-    layout(p, n, GUTTER / LIVE.w, GUTTER / LIVE.h).into_iter().map(|c| Cell { x: LIVE.x + c.x * LIVE.w, y: LIVE.y + c.y * LIVE.h, w: c.w * LIVE.w, h: c.h * LIVE.h }).collect()
+    if p.is("bleed") && n == 1 {
+        return vec![Cell { x: 0.0, y: 0.0, w: PAGE_W, h: PAGE_H }];
+    }
+    let cells = layout(p, p.in_grid(n), GUTTER / LIVE.w, GUTTER / LIVE.h);
+    let mut out: Vec<Cell> = cells.into_iter().map(|c| Cell { x: LIVE.x + c.x * LIVE.w, y: LIVE.y + c.y * LIVE.h, w: c.w * LIVE.w, h: c.h * LIVE.h }).collect();
+    if out.len() < n {
+        let (w, h) = (LIVE.w * 0.34, LIVE.h * 0.17);
+        out.push(Cell { x: LIVE.x + LIVE.w - GUTTER - w, y: LIVE.y + LIVE.h - GUTTER - h, w, h });
+    }
+    out
 }
 
 /// Where a w by h picture goes to fill box `r` with this panel's zoom and pan.
@@ -157,12 +166,14 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         }
         let face = look.as_ref().map_or(Face::Talk, Design::face);
         let sc = sc * look.as_ref().map_or(1.0, |d| d.size as f64 / 100.0);
-        let (size, lead) = (40.0 * sc, 48.0 * sc);
-        let (rows, w) = wrap_to(&text, (r.w * 0.46).min(520.0) * sc, size, face, measure);
-        let rx = w / 2.0 + 50.0 * sc;
-        let tall = rows.len() as f64 * lead;
-        let mut ry = tall / 2.0 + 34.0 * sc;
+        // A box is measured like a caption, an ellipse needs more room around its words.
         let boxed = look.as_ref().is_some_and(|d| d.shape == "box");
+        let size = 40.0 * sc;
+        let (lead, wide, pad) = if boxed { (size * 1.18, (r.w * 0.6).min(640.0), (28.0, 17.0)) } else { (48.0 * sc, (r.w * 0.46).min(520.0) * sc, (50.0 * sc, 34.0 * sc)) };
+        let (rows, w) = wrap_to(&text, wide, size, face, measure);
+        let rx = w / 2.0 + pad.0;
+        let tall = rows.len() as f64 * lead;
+        let mut ry = tall / 2.0 + pad.1;
         // Grows until every row, with a little room, is inside the ellipse.
         for (j, row) in rows.iter().enumerate().filter(|_| !boxed) {
             let ey = (lead * (j as f64 + 0.5) - tall / 2.0).abs() + lead * 0.45;

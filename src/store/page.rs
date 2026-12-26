@@ -329,6 +329,10 @@ pub fn draw_page(s: &Script, i: usize, fonts: &Fonts, pictures: &Pictures, width
     let boxes = page_boxes(page, on.len());
     for (n, (q, b)) in on.iter().map(|q| &s.panels[*q]).zip(&boxes).enumerate() {
         let r = Cell { x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k };
+        if n >= page.in_grid(on.len()) {
+            let g = GUTTER * k;
+            c.rect(r.x - g / 2.0, r.y - g / 2.0, r.w + g, r.h + g, hex_color(&page.gutter).unwrap_or(0xFFFFFF));
+        }
         c.rect(r.x, r.y, r.w, r.h, if guide { 0xEBE8DF } else { 0xFFFFFF });
         if let Some(p) = pictures.get(&q.image) {
             c.picture(p, r, q);
@@ -341,7 +345,9 @@ pub fn draw_page(s: &Script, i: usize, fonts: &Fonts, pictures: &Pictures, width
                 c.stroke(m[0], m[1], 6.0 * k, 0x4A4F5C);
             }
         }
-        c.frame(r, (BORDER * k).max(1.0), 0);
+        if b.w < PAGE_W {
+            c.frame(r, (BORDER * k).max(1.0), 0);
+        }
     }
     if words {
         for (q, b) in on.iter().zip(&boxes) {

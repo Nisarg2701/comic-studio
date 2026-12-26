@@ -75,7 +75,7 @@ pub fn check_script(s: &Script, story: &Story, media: &[String]) -> Vec<Issue> {
         if n == 0 {
             r.add("look", &at, "a page with no panels");
         }
-        if let Some(why) = grid_fault(&p.grid, &p.rh, n) {
+        if let Some(why) = grid_fault(&p.grid, &p.rh, p.in_grid(n)) {
             r.add("error", &at, why);
         }
         if hex_color(&p.gutter).is_none() {

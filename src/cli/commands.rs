@@ -44,7 +44,7 @@ script-versions | List saved versions. | *script=story/script
 script-compare | Show what changed between two versions. | *script=story/script; *from=version number; to=version number, or empty for the draft
 script-restore | Make the draft equal to a version. The draft is saved as a version first. | *script=story/script; *version=version number
 page-add | Add a page. | *script=story/script; after=page id or number
-page-edit | Change a page. | *script=story/script; *page=page id or number; title=; layout=; grid=rows of panel letters, such as a a b / c d d; rh=row heights, such as 1, 1.4; lead=; book=; extra=; spread=true or false; gutter=colour like #ffffff
+page-edit | Change a page. | *script=story/script; *page=page id or number; title=; layout=; grid=rows of panel letters, such as a a b / c d d; rh=row heights, such as 1, 1.4; lead=; book=words with | between them, such as cover, where bleed fills the page with its one panel and inset puts the last panel small in the lower right corner; extra=; spread=true or false; gutter=colour like #ffffff
 page-move | Move a page; the others renumber. | *script=story/script; *page=page id or number; *to=its new page number
 page-delete | Delete a page and its panels. | *script=story/script; *page=page id or number
 panel-add | Add a panel. | *script=story/script; *page=page id or number; after=panel id or page.panel; shot=; text=; lines=dialogue and sounds, one per line as NAME: text; beats=beat ids or numbers, separated by commas
@@ -360,7 +360,7 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
                 // New rows start with even heights unless heights came with them.
                 a.set_line("grid", &mut page.grid);
                 page.rh = a.line("rh");
-                if let Some(why) = grid_fault(&page.grid, &page.rh, n) {
+                if let Some(why) = grid_fault(&page.grid, &page.rh, page.in_grid(n)) {
                     return refuse(why);
                 }
             }

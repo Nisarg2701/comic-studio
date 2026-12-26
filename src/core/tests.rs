@@ -441,3 +441,12 @@ fn a_design_with_wild_numbers_still_has_a_shape() {
         }
     }
 }
+
+#[test]
+fn a_cover_fills_the_page_and_an_inset_sits_over_it() {
+    let p = |book: &str, grid: &str| Page { book: book.into(), grid: grid.into(), ..Page::new("p") };
+    assert_eq!(page_boxes(&p("cover | bleed | label C", "a"), 1), [Cell { x: 0.0, y: 0.0, w: PAGE_W, h: PAGE_H }]);
+    let with = page_boxes(&p("inset", "a a / b c"), 4);
+    assert_eq!(with[..3], page_boxes(&p("", "a a / b c"), 3)[..]);
+    assert!(with[3].x > with[2].x && with[3].w < with[2].w && with[3].x + with[3].w < with[2].x + with[2].w);
+}

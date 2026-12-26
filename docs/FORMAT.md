@@ -44,7 +44,7 @@ Folder names are lower case letters, digits and hyphens. In commands a story is 
 
 `format`, `id`, `story`, `name`, `title`, `pages`, `panels`, `remarks`, `designs` when there are any, and `front` and `back`, the lines of an imported file before the first page and after the last.
 
-**Page**: `id`, `title`, `grid`, `rh`, `spread`, `gutter`, `lead`, and `layout`, `book`, `extra` kept from imported files. `grid` is rows of letters, one letter for each panel: `a a b / c c c` puts panel 1 across two thirds of the top row. An empty grid means the usual layout. `rh` is the relative height of each row, `1, 1.5`. `spread` joins the page to the next.
+**Page**: `id`, `title`, `grid`, `rh`, `spread`, `gutter`, `lead`, and `layout`, `book`, `extra` kept from imported files. `grid` is rows of letters, one letter for each panel: `a a b / c c c` puts panel 1 across two thirds of the top row. An empty grid means the usual layout. `rh` is the relative height of each row, `1, 1.5`. `spread` joins the page to the next. `book` holds words with `|` between: `bleed` fills the page with its one panel and no border, `inset` puts the last panel small in the lower right corner and leaves it out of the grid, and others such as `cover` are labels.
 
 **Panel**: `id`; `page`; `shot`; `beats`, ids of the beats it was made from; `text`; `lines`; `image`, a file in `media`; `zoom`, `pan_x`, `pan_y` from -1000 to 1000; `sketch`, pencil strokes as `points` x, y, x, y; `reference`, `extra`.
 

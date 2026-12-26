@@ -154,6 +154,15 @@ impl Page {
         let e = String::new;
         Page { id: id.into(), title: e(), layout: e(), grid: e(), rh: e(), book: e(), lead: e(), extra: e(), spread: false, gutter: white() }
     }
+    /// True when `book` holds this word, as in `cover | bleed`. `bleed` is one picture over the whole page
+    /// without a border; `inset` puts the last panel small in the lower right corner, over the others.
+    pub fn is(&self, word: &str) -> bool {
+        self.book.split('|').any(|w| w.trim() == word)
+    }
+    /// How many of `n` panels stand in the grid.
+    pub fn in_grid(&self, n: usize) -> usize {
+        if self.is("inset") && n > 1 { n - 1 } else { n }
+    }
 }
 
 /// A rough pencil stroke inside a panel: x, y pairs in thousandths of the panel's width and height.

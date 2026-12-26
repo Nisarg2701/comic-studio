@@ -1,0 +1,6 @@
+{
+  "name": "comic-studio",
+  "description": "Comic Studio on this PC",
+  "owner": { "name": "Comic Studio" },
+  "plugins": [{ "name": "comic-studio", "source": "./", "description": "Read and change your comics in Comic Studio." }]
+}

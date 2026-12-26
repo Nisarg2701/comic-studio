@@ -47,4 +47,5 @@ No networking package is in the build. `tools/audit.py` checks that, then runs b
 - `python tools/audit.py`: about 140 hostile inputs against the built program.
 - `python tools/drive.py`: clicks, types and takes pictures in the real window (needs Pillow).
 - `python tools/import_check.py`: compares an imported story with its source, beat by beat.
+- `python tools/plugin.py`: makes the Claude Code and Antigravity plugin from `plugin/`, pointing at this PC's `comic.exe`.
 - `python tools/privacy_check.py`: run before a push. Looks for private words, paths and files in every commit.

@@ -39,6 +39,10 @@ Finished pages as PDF or PNG, the script as PDF, Markdown or Superscript, beats 
 ## Human and Agent
 The switch at the top right shows any screen as the exact text an agent reads, with the command that prints it. In **Settings**, **Copy MCP settings** gives you what to paste into your agent's settings. What an agent changes appears within about a second, and what you are typing stays.
 
+For Claude Code and Antigravity there is a plugin with the same tools and the working rules. `python tools/plugin.py` makes it in `dist/plugin`:
+- Claude Code: `claude plugin marketplace add ./dist/plugin`, then `claude plugin install comic-studio@comic-studio`
+- Antigravity: `agy plugin install ./dist/plugin`
+
 ## If something goes wrong
 Ctrl+Z undoes, also after saving. **Settings** lists backups of the open storyboard; the first of each day is kept. If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
 

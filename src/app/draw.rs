@@ -899,7 +899,7 @@ fn board_side(ui: &mut Ui, s: &mut State) {
         cell(ui, w * 0.62 - 3.0, |ui| edit_box(ui, s, spot("page.grid", &page.id), mono, true, "a a b / c c c"));
         cell(ui, w * 0.38 - 3.0, |ui| edit_box(ui, s, spot("page.rh", &page.id), mono, true, "1, 1.5"));
     });
-    if let Some(why) = grid_fault(&page.grid, &page.rh, n) {
+    if let Some(why) = grid_fault(&page.grid, &page.rh, page.in_grid(n)) {
         para(ui, &format!("{why}, so the usual layout is shown"), LABEL.of(MAGENTA));
     }
     para(ui, "Gutter", LABEL);

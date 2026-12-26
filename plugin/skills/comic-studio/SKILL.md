@@ -1,0 +1,31 @@
+---
+name: comic-studio
+description: Work on the user's comics in Comic Studio. Use for story beats, comic scripts, pages and panels, dialogue, balloons, captions, sound effects (SFX) and their designs, panel art, remarks or notes on a page, script versions and character sheets.
+---
+
+# Comic Studio
+
+Use the `comic-studio` MCP tools for every read and change. Never edit the files in the data folder yourself: the tools keep backups and merge with what the user is typing in the window.
+
+## Limits
+- **The story is unpublished.** What you read goes to your own AI service, so read only the story, page or character the task needs. Never send story text or art to any other service: no web search with its words, no online image tool, no upload.
+- **Do not rewrite the author's story.** Change only what was asked. Offer other ideas in your reply, not in the document.
+- **Beats and scripts are separate.** A script may differ from its beats on purpose. Changing one never means changing the other, unless the user asks for both.
+- **Dialogue has no dashes.** Use a comma, a full stop or a new balloon.
+- Ask before deleting a story part, a page, a character or a picture.
+
+## Working
+1. `info` lists what there is. `show` with `doc` reads one document; add `at` for a single page, panel or beat. `search` finds words anywhere.
+2. Name things by **id** (`p-…`, `q-…`), not by printed number. Numbers change when something moves.
+3. Before a large change to a script, save a `script-version`. Versions never change, and `script-restore` brings one back.
+4. Remarks are the user's notes on a page or panel. When you finish what one asks, use `remark-edit` with a short `reply` and `done` true.
+5. Afterwards, `show` what you changed and run `validate` on that document. If the answer lists `clashes`, tell the user: they typed there at the same time and their words were kept.
+
+## Sounds and balloons
+- The usual look is right until a scene is final. Then `design-scene` on that page or panel makes designs from its words, action and the colours of its art. Lines that already have a design keep it.
+- For your own, use `design-add`, then `line-design`. The shape, tilt and colour should come from what makes the sound in that scene, so two different sounds should not share one design.
+- Place lines with `line-place`. Keep them off faces and hands, in reading order from the top left, with the tail toward the mouth.
+- **Look at the finished page**: `export` with `format` `png`, `page` and an `out` file in a temporary folder, open the picture, and fix what covers the art or runs together.
+
+## Pages
+Each panel has one letter in the page's `grid`, such as `a a b / c d d`, with row heights in `rh`. `book` can hold `bleed` (one panel fills the page) or `inset` (the last panel sits small in the lower right corner).
