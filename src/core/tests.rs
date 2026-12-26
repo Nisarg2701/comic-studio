@@ -302,23 +302,15 @@ fn a_beat_deleted_on_one_side_and_edited_on_the_other_is_kept() {
     assert!(merge_story(&b, &t, &m).0.beat_index(&gone).is_some());
 }
 
-// ---- superscript ----
-
-const SUP: &str = "Night Tram\n\nseries: Made up\nissue: 9\n\nPAGE 1\nTitle: Start\nLayout: calm\nGrid: a b / c c | rh 1, 1.4\n\nPanel 1\nShot: Wide\nBeats: 238, 12b\nA depot. Rain: a lot of it.\nNote: keep it dark\n\nMIRA: (whisper)\n  Hello?\n\nSFX:\n  DING\n\nPanel 2\nShe runs.\n\nPanel 3\nShot: Close\n\nPAGE 2\nTitle: End\nLead: One splash.\n\nPanel 1\nDark.\n\n# Cast\nMIRA | Mira | quick\n";
-
 #[test]
-fn superscript_text_goes_in_and_out_unchanged() {
-    let lines: Vec<String> = SUP.split('\n').map(Into::into).collect();
-    let beats = HashMap::from([("238".to_string(), "b-one".to_string())]);
-    let s = sup_parse(&lines, &beats, &mut Ids { state: 3 }, "main", "t", "S");
-    assert_eq!((s.pages.len(), s.panels.len()), (2, 4));
-    assert_eq!(s.panels[0].beats, ["b-one", "12b"]);
-    assert_eq!(s.panels[0].lines.len(), 3);
-    assert_eq!(s.panels[0].lines[1], Line::new("MIRA", "whisper", "Hello?"));
-    assert_eq!(s.pages[0].rh, "1, 1.4");
+fn a_script_as_lines_shows_every_field() {
+    let mut s = Script { title: "Night Tram".into(), front: vec!["issue: 9".into()], back: vec!["# Cast".into()], ..Script::new("main", "t", "Main") };
+    s.pages.push(Page { title: "Start".into(), grid: "a".into(), rh: "1".into(), ..Page::new("p") });
+    let lines = vec![Line::new("MIRA", "whisper", "Hello?"), Line::new("NOTE", "", "keep it dark")];
+    s.panels.push(Panel { shot: "Wide".into(), text: "A depot.".into(), beats: vec!["b-one".into(), "12b".into()], lines, ..Panel::new("q", "p") });
     let numbers = HashMap::from([("b-one".to_string(), "238".to_string())]);
-    assert_eq!(sup_lines(&s, &numbers).join("\n"), SUP);
-    assert_eq!(sup_text(&sup_delta(&lines)).unwrap().join("\n"), SUP);
+    let want = "Night Tram|issue: 9|PAGE 1|Title: Start|Grid: a / rh 1||Panel 1|Shot: Wide|Beats: 238, 12b|A depot.||MIRA: (whisper)|  Hello?|Note: keep it dark||# Cast";
+    assert_eq!(script_lines(&s, &numbers).join("|").replace("a | rh", "a / rh"), want);
 }
 
 // ---- drawing ----

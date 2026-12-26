@@ -106,8 +106,7 @@ fn every_command_in_the_table_does_its_work() {
     assert_eq!(story_to_md(&story()), SMALL);
     call("export", &[("doc", "tram"), ("format", "md"), ("out", &file("out.md"))]);
     assert_eq!(fs::read_to_string(file("out.md")).unwrap(), SMALL);
-    call("export", &[("doc", "tram/main"), ("format", "sup"), ("out", &file("out.sup"))]);
-    call("script-new", &[s, ("name", "Back"), ("file", &file("out.sup"))]);
+    call("script-new", &[s, ("name", "Back"), ("copy", "tram/main")]);
     let lines = |key: &str| script_text(root, &load_script(root, key).unwrap()).unwrap();
     assert_eq!(lines("tram/back"), lines("tram/main"));
     call("export", &[("doc", "tram/main"), ("format", "pdf"), ("out", &file("out.pdf"))]);

@@ -22,7 +22,6 @@ path = "src/bin/studio.rs"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
 ttf-parser = "0.25"
 blake3 = "1"
 eframe = { version = "0.38", default-features = false, features = ["glow", "accesskit", "clipboard", "system_fonts"] }

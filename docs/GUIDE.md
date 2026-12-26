@@ -6,7 +6,7 @@ Start `ComicStudio.exe`. The first time, choose a folder for your stories. Every
 Write what happens in the upper box and who speaks in the lower one: `MIRA: Hello?`, `SFX: BOOM`, `CAPTION: Later.` Tab moves on, Ctrl+Enter starts the next beat. On the right you can split at the cursor, merge, reorder, say who is present, and start an act or part. The strip at the top shows the pace: taller bars hold more words, blue is speech, pink is sound, yellow is where you are. Click a bar to go there.
 
 ## Script
-**New script** makes one from the beats, one panel for each and five to a page, or loads a Superscript file. From then on the two are separate: change either one freely and the other stays as it is. Move and split panels until the pages turn where you want. A line in pink warns of a crowded balloon (over 25 words) or panel (over 50).
+**New script** makes one from the beats, one panel for each and five to a page. From then on the two are separate: change either one freely and the other stays as it is. Move and split panels until the pages turn where you want. A line in pink warns of a crowded balloon (over 25 words) or panel (over 50).
 
 ## Boards
 This is the finished page.
@@ -35,7 +35,7 @@ It works from the sound's own letters, the words of the panel and the picture's 
 Text in sections, reference photos, and every beat and panel the character appears in.
 
 ## Export
-Finished pages as PDF or PNG, the script as PDF, Markdown or Superscript, beats and character sheets as Markdown.
+Finished pages as PDF or PNG, the script as PDF or Markdown, beats and character sheets as Markdown.
 
 **This page for print** sharpens the lines with [Upscayl](https://upscayl.org), a free app that runs on your own graphics card, and writes a JPG at 300 dots per inch. It takes about half a minute a page and needs Upscayl installed. If graphics jobs take turns on your PC, put the command that starts them in `graphics_gate`, a list, in `comic-settings.json`.
 

@@ -9,7 +9,7 @@ An offline studio for writing comics on Windows. Beats, scripts, lettered pages 
 - **Boards**: the finished page. Put pictures and pencil sketches in panels, write dialogue and place each balloon, tail and sound by hand.
 - **Designs**: sounds and balloons beyond the usual look. Press one button on a finished panel to get lettering that suits its action and colours, or shape your own.
 - **Table read, notes and characters**: every line in order, reminders on panels, and sheets with reference photos that know where each character appears.
-- **Export**: PDF, PNG, print ready JPG, Markdown and Superscript.
+- **Export**: PDF, PNG, print ready JPG and Markdown.
 - **Human or Agent**: one switch shows any screen as the text an agent reads.
 
 ![Designing a sound](docs/images/designs.png)

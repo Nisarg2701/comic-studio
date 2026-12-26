@@ -11,7 +11,6 @@ pub mod pdf;
 pub mod raster;
 pub mod script;
 pub mod story;
-pub mod sup;
 pub mod ttf;
 pub mod views;
 
@@ -29,6 +28,5 @@ pub use pdf::*;
 pub use raster::*;
 pub use script::*;
 pub use story::*;
-pub use sup::*;
 pub use ttf::*;
 pub use views::*;

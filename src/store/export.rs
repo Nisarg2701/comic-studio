@@ -1,56 +1,4 @@
 use super::*;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
-
-// ---- Superscript files ----
-
-/// The text lines of a .sup file: a small zip. Anything bigger or stranger is refused before it is unpacked.
-pub fn read_sup(bytes: &[u8]) -> Res<Vec<String>> {
-    let Ok(mut a) = ZipArchive::new(std::io::Cursor::new(bytes)) else { return refuse("not a Superscript file") };
-    if a.len() > 64 {
-        return refuse("not a Superscript file");
-    }
-    let Ok(f) = a.by_name("script.json") else { return refuse("the file has no script.json") };
-    let mut b = vec![];
-    if f.take(MAX_DOC + 1).read_to_end(&mut b).is_err() || b.len() as u64 > MAX_DOC {
-        return refuse("script.json could not be read");
-    }
-    let Ok(t) = String::from_utf8(b) else { return refuse("script.json is not UTF-8") };
-    sup_text(&t)
-}
-
-pub fn write_sup(lines: &[String]) -> Vec<u8> {
-    let mut z = ZipWriter::new(std::io::Cursor::new(vec![]));
-    let plain = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for (name, text) in [("preferences.json", "{}".to_string()), ("script.json", sup_delta(lines))] {
-        z.start_file(name, plain).expect("two different names");
-        z.write_all(text.as_bytes()).expect("memory takes it");
-    }
-    z.finish().expect("memory takes it").into_inner()
-}
-
-/// Reads a .sup as a new script of `story`. Nothing is lost: if a line could not be placed, the import is refused.
-pub fn import_sup(root: &str, story: &str, name: &str, file: &str, ids: &mut Ids) -> Res<String> {
-    if name.is_empty() {
-        return refuse("a script needs a name");
-    }
-    let st = load_story(root, story)?;
-    let lines = read_sup(&read_file(file, MAX_DOC)?)?;
-    let back = st.numbers().into_iter().zip(st.beats.iter().map(|b| b.id.clone())).collect();
-    let id = fresh_id(name, &script_ids(root, story));
-    let s = sup_parse(&lines, &back, ids, &id, story, name);
-    if s.pages.is_empty() {
-        return refuse("the file has no pages");
-    }
-    // Everything but the spacing must come back out.
-    let words = |l: &[String]| l.iter().flat_map(|l| l.split(' ')).collect::<String>();
-    if words(&lines) != words(&sup_lines(&s, &number_map(&st))) {
-        return refuse("the file uses a layout this app cannot keep word for word");
-    }
-    let key = format!("{story}/{id}");
-    create(root, &key, &s)?;
-    Ok(key)
-}
 
 // ---- documents ----
 
@@ -129,10 +77,9 @@ pub fn export_doc(root: &str, doc: &str, format: &str, out: &str, version: Optio
         let numbers = number_map(&load_story(root, &s.story)?);
         match format {
             "md" => script_to_md(&s, &numbers).into_bytes(),
-            "sup" => write_sup(&sup_lines(&s, &numbers)),
             "pdf" => pdf_script(&s, &numbers),
             "pages" | "png" | "print" => return export_pages(root, &s, format, out, page, gate),
-            _ => return refuse("a script is exported as md, pdf, pages, png, print, sup or json"),
+            _ => return refuse("a script is exported as md, pdf, pages, png, print or json"),
         }
     };
     put_file(out, &bytes)?;

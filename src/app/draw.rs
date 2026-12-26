@@ -1609,7 +1609,7 @@ fn ask(ctx: &egui::Context, s: &mut State) {
             Some(Ask::New(what)) => {
                 let (name, empty) = match what {
                     New::Story => ("New story", "Start empty, or load a beat script in Markdown."),
-                    New::Script => ("New script", "Made from the beats: one panel each, five to a page. After that the two are separate. Or load a Superscript .sup file."),
+                    New::Script => ("New script", "Made from the beats: one panel each, five to a page. After that the two are separate."),
                     New::Sheet => ("New character", "Start empty, or load a character sheet in Markdown."),
                 };
                 para(ui, name, title);
@@ -1619,7 +1619,11 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                 if s.bad {
                     para(ui, &s.note.clone(), SMALL.of(MAGENTA));
                 }
-                match flow(ui, &[("Create", Btn::Main, Some(Job::Create)), ("Load a file", Btn::Plain, Some(Job::ChooseFile)), ("Cancel", Btn::Quiet, None)]) {
+                let mut choices = vec![("Create", Btn::Main, Some(Job::Create)), ("Load a file", Btn::Plain, Some(Job::ChooseFile)), ("Cancel", Btn::Quiet, None)];
+                if what == New::Script {
+                    choices.remove(1);
+                }
+                match flow(ui, &choices) {
                     Some(Some(job)) => s.todo.push(job),
                     Some(None) => close = true,
                     None => {}
@@ -1646,7 +1650,6 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                         ("This page for print, JPG", Btn::Plain, "print"),
                         ("Script, PDF", Btn::Plain, "pdf"),
                         ("Script, Markdown", Btn::Plain, "md"),
-                        ("Superscript, .sup", Btn::Plain, "sup"),
                     ],
                 };
                 if let Some(format) = flow(ui, all) {

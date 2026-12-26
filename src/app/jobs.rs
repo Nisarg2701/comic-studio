@@ -296,8 +296,7 @@ impl State {
                 s.mark(Kind::Sheet, before, "");
             }
             Job::ChooseFile => {
-                let kinds: &[&str] = if s.ask == Some(Ask::New(New::Script)) { &["sup"] } else { &["md", "txt"] };
-                let Some(path) = pick("Load a file", kinds) else { return Ok(()) };
+                let Some(path) = pick("Load a file", &["md", "txt"]) else { return Ok(()) };
                 if s.value(&spot("new", "")).is_empty() {
                     let name = path.rsplit('/').next().unwrap_or("");
                     s.local.insert("new", name.split('.').next().unwrap_or("").replace('_', " "));
@@ -391,8 +390,7 @@ impl State {
         let key = match what {
             New::Story => new_story(&s.root, &name, &file)?,
             New::Sheet => new_character(&s.root, &name, &file)?,
-            New::Script if file.is_empty() => new_script(&s.root, &s.story_file.key, &name, 5, "", &mut ids)?,
-            New::Script => import_sup(&s.root, &s.story_file.key, &name, &file, &mut ids)?,
+            New::Script => new_script(&s.root, &s.story_file.key, &name, 5, "", &mut ids)?,
         };
         s.ask = None;
         s.leave();

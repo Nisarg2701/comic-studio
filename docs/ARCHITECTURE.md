@@ -4,7 +4,7 @@ Two programs share one library, `comic`.
 
 | Folder | What it holds | May touch |
 |---|---|---|
-| `src/core/` | stories, scripts, characters, numbering, joining changes, checks, lettering, fonts, drawing, PDF, Superscript | nothing: values in, values out |
+| `src/core/` | stories, scripts, characters, numbering, joining changes, checks, lettering, fonts, drawing, PDF | nothing: values in, values out |
 | `src/store/` | reading and saving, locks, backups, versions, pictures, page drawing, exports | the disk |
 | `src/cli/` | the table of commands, the command line, the MCP server | the disk, standard input and output |
 | `src/app/` | the window | the disk, the screen, dialogs, the clipboard |

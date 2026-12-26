@@ -215,3 +215,62 @@ pub fn view_diff(d: &[DiffLine]) -> String {
     }
     out
 }
+
+/// The script as plain lines, for comparing two versions. They hold everything but ids and places; beats are
+/// written as their printed numbers.
+pub fn script_lines(s: &Script, numbers: &Numbers) -> Vec<String> {
+    let mut out = vec![if s.title.is_empty() { "Untitled".into() } else { s.title.clone() }];
+    out.extend(s.front.iter().cloned());
+    if s.front.is_empty() {
+        out.push(String::new());
+    }
+    fn field(out: &mut Vec<String>, name: &str, v: &str) {
+        if !v.is_empty() {
+            out.push(format!("{name}: {v}"));
+        }
+    }
+    for (i, p) in s.pages.iter().enumerate() {
+        out.push(format!("PAGE {}", i + 1));
+        field(&mut out, "Title", &p.title);
+        field(&mut out, "Layout", &p.layout);
+        if !p.grid.is_empty() {
+            out.push(if p.rh.is_empty() { format!("Grid: {}", p.grid) } else { format!("Grid: {} | rh {}", p.grid, p.rh) });
+        }
+        field(&mut out, "Book", &p.book);
+        field(&mut out, "Lead", &p.lead);
+        field(&mut out, "Extra", &p.extra);
+        out.push(String::new());
+        for (k, q) in s.panels_of(&p.id).into_iter().enumerate() {
+            let q = &s.panels[q];
+            out.push(format!("Panel {}", k + 1));
+            field(&mut out, "Shot", &q.shot);
+            field(&mut out, "Beats", &beat_names(&q.beats, numbers));
+            out.extend(q.text.split('\n').filter(|l| !l.is_empty()).map(Into::into));
+            field(&mut out, "Ref", &q.reference);
+            field(&mut out, "Extra", &q.extra);
+            for l in &q.lines {
+                if l.is_note() {
+                    out.push(format!("Note: {}", l.text));
+                    continue;
+                }
+                if l.who.is_empty() {
+                    out.push(format!("  {}", l.text));
+                    continue;
+                }
+                out.push(String::new());
+                out.push(if l.how.is_empty() { format!("{}:", l.who) } else { format!("{}: ({})", l.who, l.how) });
+                if !l.text.is_empty() {
+                    out.push(format!("  {}", l.text));
+                }
+            }
+            out.push(String::new());
+        }
+    }
+    out.extend(s.back.iter().cloned());
+    out
+}
+
+/// Beats as their printed numbers, `12, 13`. One that matches no beat stays as typed.
+pub fn beat_names(beats: &[String], numbers: &Numbers) -> String {
+    beats.iter().map(|b| numbers.get(b).unwrap_or(b).as_str()).collect::<Vec<_>>().join(", ")
+}

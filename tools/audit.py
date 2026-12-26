@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
@@ -67,14 +66,6 @@ def png(w, h, raw):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
 
-def sup(name, entries):
-    p = os.path.join(work, name)
-    with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
-        for k, v in entries:
-            z.writestr(k, v)
-    return p
-
-
 os.makedirs(data)
 assert run("story-new", name="Sample")[1]["ok"]
 assert run("beat-add", story="sample", action="One.", lines="MIRA: Hi")[1]["ok"]
@@ -108,12 +99,7 @@ for k in range(40):
     for _ in range(6):
         src[random.randrange(2, len(src))] = random.randrange(256)
     jobs.append((survive, f"broken picture {k}", "character-photo", dict(character="mira", file=write(f"r{k}.{'jpg' if jpg and k % 2 else 'png'}", bytes(src)), caption="x")))
-# 3. Superscript files: escaping names, bombs, nonsense.
-for n, e in {"slip.sup": [("../../evil.txt", "x")], "abs.sup": [("C:/evil.txt", "x")], "none.sup": [], "junk.sup": [("script.json", "{{{")],
-             "bomb.sup": [("script.json", b"0" * 300_000_000)], "deep.sup": [("script.json", "[" * 200000)]}.items():
-    jobs.append((refuse, f"superscript {n}", "script-new", dict(story="sample", name="Bad " + n[:4], file=sup(n, e))))
-jobs.append((refuse, "superscript not a zip", "script-new", dict(story="sample", name="Bad", file=write("nozip.sup", b"PK\3\4" + b"\xff" * 200))))
-# 4. Text and arguments.
+# 3. Text and arguments.
 jobs += [(refuse, "missing file", "story-new", dict(name="F", file=os.path.join(work, "nope.md"))), (refuse, "folder as file", "story-new", dict(name="F", file=work)),
          (survive, "long text", "beat-edit", dict(story="sample", beat="1", notes="x" * 2_000_000)), (survive, "strange text", "beat-edit", dict(story="sample", beat="1", action="\u202e\u0000\ud7ff\U0001f600\r\n\t")),
          (refuse, "number out of range", "panel-edit", dict(script="sample/main", panel="99.99", text="x")), (refuse, "huge number", "script-restore", dict(script="sample/main", version="99999999999999999999")),
@@ -130,7 +116,7 @@ jobs += [(survive, "clean far away", "picture-clean", {**clean, "stars": "100000
 with ThreadPoolExecutor(6) as pool:
     list(pool.map(lambda j: j[0](j[1], j[2], **j[3]), jobs))
 
-# 5. The MCP server must answer or ignore each line, and stay up.
+# 4. The MCP server must answer or ignore each line, and stay up.
 lines = [b"", b"{", b"[]", b"null", b'{"jsonrpc":"2.0"}', b'{"jsonrpc":"2.0","id":1,"method":"nope"}', b'{"jsonrpc":"2.0","id":2,"method":"tools/call"}',
          b'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"show","arguments":{"doc":"../../x"}}}',
          b'{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"../show","arguments":[]}}', b"\xff\xfe\x00", b"[" * 100000, b'{"id":' + b"9" * 5000 + b"}",
@@ -142,7 +128,7 @@ try:
 except subprocess.TimeoutExpired:
     bad.append("mcp: hung")
 
-# 6. Damaged data files are refused and left alone.
+# 5. Damaged data files are refused and left alone.
 p = os.path.join(data, "stories", "sample", "story.json")
 good = open(p, "rb").read()
 for n, b in {"cut": good[: len(good) // 2], "empty": b"", "wrong": b"[1,2]", "binary": bytes(range(256))}.items():
@@ -166,7 +152,7 @@ if not os.path.exists(os.path.join(work, "wild.png")):
     bad.append("wild designs: the page was not drawn")
 write(p, good)
 
-# 7. Nothing was written outside the data folder.
+# 6. Nothing was written outside the data folder.
 for d, _, fs in os.walk(work):
     for f in fs:
         q = os.path.join(d, f)

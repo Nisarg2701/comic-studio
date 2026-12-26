@@ -24,7 +24,7 @@ info | Where the data is and what is in it: stories, scripts, characters. |
 show | Read a document as text with ids. This is what the Agent view in the window shows. | *doc=story id, story/script, or @character; at=only this section, beat, page or panel (id or printed number), or designs for a script's designs
 search | Find text in every beat, panel and character sheet, in any case. | *text=what to look for; doc=only in this document
 validate | List problems: broken links, wrong grids, crowded balloons, dashes in dialogue. | doc=only this document
-export | Write a document as Markdown, PDF, Superscript, JSON or finished pages. | *doc=story id, story/script, or @character; *format=md, pdf, sup, json, pages for a PDF of finished pages, png, or print for JPG pages sharpened with Upscayl; *out=file to write; version=saved version number, for a script; page=only this page, for pages, png and print
+export | Write a document as Markdown, PDF, JSON or finished pages. | *doc=story id, story/script, or @character; *format=md, pdf, json, pages for a PDF of finished pages, png, or print for JPG pages sharpened with Upscayl; *out=file to write; version=saved version number, for a script; page=only this page, for pages, png and print
 story-new | Start a storyboard, empty or from a numbered Markdown file. | *name=its name; file=Markdown file to read
 story-edit | Change a storyboard's own fields. | *story=story id; name=; title=; status=; intro=
 story-order | Set the order stories are listed in. | *stories=story ids, separated by commas
@@ -37,7 +37,7 @@ beat-delete | Delete a beat. | *story=story id; *beat=beat id or number
 section-add | Start an act or part at a beat. | *story=story id; *beat=first beat of the section; *title=heading; level=2 for an act, 3 for a part
 section-edit | Change an act or part. | *story=story id; *section=section id; title=; level=2 or 3; prefix=letters before the beat numbers, such as I; start=number of its first beat, 0 to count on
 section-delete | Remove a heading; its beats stay. | *story=story id; *section=section id
-script-new | Make a script from a story, a Superscript file or the draft of another script. | *story=story id; *name=its name; panels=most panels on a page, 1 to 9; file=.sup file to read; copy=script to copy
+script-new | Make a script from a story or the draft of another script. | *story=story id; *name=its name; panels=most panels on a page, 1 to 9; copy=script to copy
 script-edit | Change a script's own fields. | *script=story/script; name=; title=
 script-version | Save the draft as a new version. Versions never change. | *script=story/script; *name=what this version is
 script-versions | List saved versions. | *script=story/script
@@ -706,9 +706,9 @@ pub fn search(root: &str, q: &str, only: &str) -> Vec<Hit> {
     all_docs(root).into_iter().filter(|d| only.is_empty() || only == d).filter_map(|d| look(d).ok()).flatten().collect()
 }
 
-/// A script as comparable lines: the Superscript text, which holds everything but ids and places.
+/// A script as comparable lines.
 pub fn script_text(root: &str, s: &Script) -> Res<Vec<String>> {
-    Ok(sup_lines(s, &number_map(&load_story(root, &s.story)?)))
+    Ok(script_lines(s, &number_map(&load_story(root, &s.story)?)))
 }
 
 /// Starts a story and returns its id.
@@ -802,8 +802,7 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
         }
         "script-new" => {
             let per = if a.has("panels") { a.num("panels", 1, 9)? as usize } else { 5 };
-            let (story, title, file) = (a.line("story"), a.line("name"), a.line("file"));
-            let key = if file.is_empty() { new_script(root, &story, &title, per, &a.line("copy"), &mut seed())? } else { import_sup(root, &story, &title, &file, &mut seed())? };
+            let key = new_script(root, &a.line("story"), &a.line("name"), per, &a.line("copy"), &mut seed())?;
             answer(&[("doc", key.into())])
         }
         "script-version" => {
