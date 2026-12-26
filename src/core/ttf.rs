@@ -4,18 +4,18 @@ use std::sync::Arc;
 use ttf_parser::{GlyphId, OutlineBuilder};
 
 /// A font read just far enough to draw plain text: outlines, widths and the character map.
-/// With it may come a `Spare` for the letters it does not have.
+/// With it come the fonts that draw the letters it does not have, best first.
 #[derive(Clone)]
-pub struct Ttf(ttf_parser::Face<'static>, Option<Arc<Spare>>);
+pub struct Ttf(ttf_parser::Face<'static>, Arc<[Spare]>);
 
 /// A font for Hindi, Gujarati and the other Indian scripts, whose letters join and change places.
 pub struct Spare(ttf_parser::Face<'static>, harfrust::Font);
 
 impl Spare {
-    pub fn open(data: Vec<u8>, index: u32) -> Option<Arc<Spare>> {
+    pub fn open(data: Vec<u8>, index: u32) -> Option<Spare> {
         let shaper = harfrust::Font::new(data.clone(), index)?;
         ttf_parser::Face::parse(&data, index).ok()?;
-        Some(Arc::new(Spare(ttf_parser::Face::parse(data.leak(), index).ok()?, shaper)))
+        Some(Spare(ttf_parser::Face::parse(data.leak(), index).ok()?, shaper))
     }
 
     /// The glyphs of a text in the order they are drawn: which, how far moved from its place, and its width, in font units.
@@ -88,27 +88,26 @@ impl Ttf {
     /// Fonts are opened once and used until the program ends, so their bytes are never freed.
     pub fn open(data: Vec<u8>) -> Option<Ttf> {
         ttf_parser::Face::parse(&data, 0).ok()?;
-        ttf_parser::Face::parse(data.leak(), 0).ok().map(|f| Ttf(f, None))
+        ttf_parser::Face::parse(data.leak(), 0).ok().map(|f| Ttf(f, Arc::new([])))
     }
 
-    pub fn with(self, spare: &Option<Arc<Spare>>) -> Ttf {
-        Ttf(self.0, spare.clone())
+    pub fn with(self, spares: &Arc<[Spare]>) -> Ttf {
+        Ttf(self.0, spares.clone())
     }
 
-    /// The text in pieces, each with the spare font if that is the one to draw it.
+    /// The text in pieces, each with the spare font that draws it, if one does.
     pub fn runs<'a>(&self, s: &'a str) -> Vec<(Option<&Spare>, &'a str)> {
-        let Some(spare) = self.1.as_deref() else { return vec![(None, s)] };
-        let mut cuts: Vec<(bool, usize)> = vec![];
+        let mut cuts: Vec<(Option<usize>, usize)> = vec![];
         for (at, c) in s.char_indices() {
             // The two joiners say how the letters around them join, so they never stand alone.
             let joiner = matches!(c, '\u{200C}' | '\u{200D}');
-            let other = !joiner && self.0.glyph_index(c).is_none() && spare.0.glyph_index(c).is_some();
+            let other = if joiner || self.0.glyph_index(c).is_some() { None } else { self.1.iter().position(|f| f.0.glyph_index(c).is_some()) };
             if cuts.last().is_none_or(|l| l.0 != other && !joiner) {
                 cuts.push((other, at));
             }
         }
         let ends = cuts.iter().skip(1).map(|c| c.1).chain([s.len()]);
-        cuts.iter().zip(ends).map(|((other, at), end)| (other.then_some(spare), &s[*at..end])).collect()
+        cuts.iter().zip(ends).map(|((other, at), end)| (other.map(|i| &self.1[i]), &s[*at..end])).collect()
     }
 
     fn glyph(&self, c: char) -> GlyphId {

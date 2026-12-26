@@ -84,8 +84,8 @@ pub fn jpeg(p: &RgbaImage, quality: u8) -> Vec<u8> {
 
 // ---- fonts ----
 
-/// The lettering font and Bangers ship beside the app. The others are Windows and Office fonts; each names what stands
-/// in for it where it is missing, and the lettering font stands in for both. The Indian scripts come from Windows too.
+/// The lettering font, Bangers and the two Baloo fonts for Hindi and Gujarati ship beside the app. The others are Windows and Office fonts; each names what stands
+/// in for it where it is missing, and the lettering font stands in for both. The other Indian scripts come from Windows too.
 pub fn load_fonts(dir: &str, windows: &str) -> Res<Fonts> {
     // In the order of `Face`, after `Talk`.
     const FILES: [[&str; 2]; 13] = [
@@ -107,9 +107,10 @@ pub fn load_fonts(dir: &str, windows: &str) -> Res<Fonts> {
     let Some(talk) = open(format!("{dir}/ComicNeue-Bold.ttf")) else { return refuse(format!("the lettering font is missing: {dir}/ComicNeue-Bold.ttf")) };
     let more = FILES.iter().map(|two| two.iter().filter(|n| !n.is_empty()).find_map(|n| open(format!("{windows}/{n}"))).unwrap_or(talk.clone()));
     let bangers = open(format!("{dir}/Bangers-Regular.ttf")).unwrap_or(talk.clone());
-    // The bold one: second in the collection, or a file of its own on an older Windows.
-    let spare = [("Nirmala.ttc", 1), ("NirmalaB.ttf", 0)].iter().find_map(|(n, i)| Spare::open(read_file(&format!("{windows}/{n}"), MAX_MEDIA).ok()?, *i));
-    Ok(Fonts(std::iter::once(talk.clone()).chain(more).chain([bangers]).map(|f| f.with(&spare)).collect()))
+    // The bold Nirmala is second in its collection, or a file of its own on an older Windows.
+    let spares = [(dir, "Baloo2-Bold.ttf", 0), (dir, "BalooBhai2-Bold.ttf", 0), (windows, "Nirmala.ttc", 1), (windows, "NirmalaB.ttf", 0)];
+    let spares = spares.iter().filter_map(|(at, n, i)| Spare::open(read_file(&format!("{at}/{n}"), MAX_MEDIA).ok()?, *i)).collect();
+    Ok(Fonts(std::iter::once(talk.clone()).chain(more).chain([bangers]).map(|f| f.with(&spares)).collect()))
 }
 
 // ---- drawing ----

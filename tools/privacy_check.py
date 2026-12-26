@@ -7,7 +7,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BAD_TYPES = {".sup", ".bak", ".log", ".pdf", ".exe", ".zip", ".env"}
 PICTURES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
-PATTERNS = [r"[A-Za-z]:\\+(?:Users|project)\\", r"[A-Za-z0-9._+-]+@(?!users\.noreply\.github\.com|anthropic\.com|example\.)[A-Za-z0-9-]+\.[A-Za-z.]{2,}",
+PATTERNS = [r"[A-Za-z]:\\+(?:Users|project)\\", r"[A-Za-z0-9._+-]+@(?!users\.noreply\.github\.com|anthropic\.com|example\.)[A-Za-z0-9-]+\.[A-Za-z][A-Za-z.]+",
             r"gh[pousr]_[A-Za-z0-9]{30,}", r"sk-[A-Za-z0-9-]{20,}", r"-----BEGIN [A-Z ]*PRIVATE KEY"]
 SELF = "tools/privacy_check.py"
 

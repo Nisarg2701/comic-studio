@@ -329,10 +329,9 @@ fn shapes_are_filled_with_smooth_edges_and_holes_stay_open() {
 
 #[test]
 fn hindi_and_gujarati_letters_join_and_stay_whole() {
-    // The font comes with Windows, so it cannot be put beside the tests.
-    let Some(spare) = std::fs::read("C:/Windows/Fonts/Nirmala.ttc").ok().and_then(|b| Spare::open(b, 1)) else { return };
+    let spares = ["Baloo2", "BalooBhai2"].map(|n| Spare::open(std::fs::read(format!("fonts/{n}-Bold.ttf")).unwrap(), 0).unwrap());
     let plain = Ttf::open(std::fs::read("fonts/ComicNeue-Bold.ttf").unwrap()).unwrap();
-    let f = plain.clone().with(&Some(spare));
+    let f = plain.clone().with(&spares.into());
     // Joined letters are narrower than the same ones side by side.
     for (joined, apart) in [("क्ष", ["क", "ष"]), ("ક્ષ", ["ક", "ષ"])] {
         assert!(f.width(joined) < 0.9 * (f.width(apart[0]) + f.width(apart[1])), "{joined}");
