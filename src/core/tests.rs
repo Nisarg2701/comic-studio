@@ -384,6 +384,17 @@ fn a_sound_and_a_balloon_are_designed_for_their_scene() {
     }
     let far = scene_design(&sfx("DING"), "", Some(night)).unwrap();
     assert_ne!(far.letters, scene_design(&sfx("DING"), "", Some(day)).unwrap().letters, "the art decides the colour");
+    let fx = |w: &str, text: &str| scene_design(&sfx(w), text, Some(day)).unwrap().effect;
+    for (w, text, want) in [
+        ("BOOM", "", "fire"),
+        ("ZAP", "", "lightning"),
+        ("KRAKOOM", "Lightning strikes.", "lightning"),
+        ("CRASH", "", "crack"),
+        ("KRSSH", "The ice gives way.", "ice"),
+        ("UNGH", "The train waits.", ""),
+    ] {
+        assert_eq!(fx(w, text), want, "{w} {text}");
+    }
     // The action decides when the letters say nothing.
     assert_eq!(scene_design(&sfx("UNGH"), "He crashes into the wall.", None).unwrap().shape, "shake");
     let say = |how: &str, t: &str| scene_design(&Line::new("MIRA", how, t), "", None).map(|d| d.shape);
@@ -413,6 +424,10 @@ fn designs_are_kept_once_and_leave_no_trace_when_deleted() {
     assert!(s.panels[0].lines[0].design.is_empty());
     let mut d = Design::new("d", "balloon", "x");
     assert!(d.set("shape", "arc").is_err() && d.set("size", "9999").is_err() && d.set("edge", "red").is_err());
+    assert!(d.set("effect", "fire").is_err(), "effects are for sounds");
+    let mut boom = Design::new("d", "sound", "x");
+    assert!(boom.set("effect", "lava").is_err() && boom.set("effect", "fire").is_ok() && boom.power == 100);
+    assert!(boom.set("effect", "none").is_ok() && boom.effect.is_empty() && boom.color("spark").is_none());
     assert!(d.set("shape", "cloud").is_ok() && d.set("edge", "#ff0000").is_ok() && d.set("edge", "").is_ok());
 }
 
@@ -425,6 +440,17 @@ fn a_design_with_wild_numbers_still_has_a_shape() {
             for shape in SOUND_SHAPES.iter().chain(&BALLOON_SHAPES).chain(&["nonsense"]) {
                 let mut d = Design { shape: shape.to_string(), letters: "red".into(), ..Design::new("d", kind, "") };
                 NUMBERS.iter().for_each(|x| *d.number(x.0).unwrap() = n);
+                if kind == "sound" {
+                    for x in EFFECTS.iter().chain(&["nonsense"]) {
+                        d.effect = x.to_string();
+                        let line = Line { design: "d".into(), ..Line::new("SFX", "", "B!") };
+                        let l = letters(&[line], r, std::slice::from_ref(&d), &half).remove(0);
+                        let all = effect(&l, l.look.as_ref().unwrap(), &half);
+                        assert_eq!(all.is_empty(), ["none", "glow", "nonsense"].contains(x), "{x}");
+                        assert!(all.iter().flat_map(|a| &a.loops).flatten().all(|p| p.0.is_finite() && p.1.is_finite() && p.0.abs() < 50000.0), "{x} {n}");
+                    }
+                    d.effect.clear();
+                }
                 let line = Line { design: "d".into(), ..Line::new(if kind == "sound" { "SFX" } else { "MIRA" }, "", "B") };
                 let l = letters(&[line], r, &[d], &half).remove(0);
                 assert!(l.rx > 0.0 && l.ry > 0.0 && l.rx < 5000.0 && l.ry < 5000.0, "{l:?}");

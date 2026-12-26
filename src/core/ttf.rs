@@ -92,27 +92,13 @@ impl Ttf {
     }
 }
 
-/// The lettering fonts. `wide`, `hand` and `thin` are for designs.
+/// The lettering fonts, one for each `Face`, in its order.
 #[derive(Clone)]
-pub struct Fonts {
-    pub talk: Ttf,
-    pub caption: Ttf,
-    pub sound: Ttf,
-    pub wide: Ttf,
-    pub hand: Ttf,
-    pub thin: Ttf,
-}
+pub struct Fonts(pub Vec<Ttf>);
 
 impl Fonts {
     pub fn of(&self, f: Face) -> &Ttf {
-        match f {
-            Face::Talk => &self.talk,
-            Face::Caption => &self.caption,
-            Face::Sound => &self.sound,
-            Face::Wide => &self.wide,
-            Face::Hand => &self.hand,
-            Face::Thin => &self.thin,
-        }
+        &self.0[f as usize]
     }
     pub fn width(&self, s: &str, f: Face) -> f64 {
         self.of(f).width(s)

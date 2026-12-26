@@ -47,6 +47,11 @@ impl Canvas {
 
     /// Fills closed loops with the nonzero rule. Edges are smoothed: four lines per pixel, exact across.
     pub fn fill(&mut self, loops: &[Vec<Pt>], color: u32) {
+        self.shade(loops, 1.0, |_| color);
+    }
+
+    /// The same with a colour for each row of pixels, and `seen` from 0 for clear to 1 for solid.
+    pub fn shade(&mut self, loops: &[Vec<Pt>], seen: f64, color: impl Fn(usize) -> u32) {
         let mut edges = vec![];
         let (mut top, mut low) = (f64::MAX, f64::MIN);
         for l in loops {
@@ -101,9 +106,10 @@ impl Canvas {
                 }
             }
             if min_x <= max_x {
+                let color = color(y);
                 for q in min_x..(max_x + 1).min(self.w) {
                     if self.cover[q] > 0.0 {
-                        self.blend((y * self.w + q) * 4, color, self.cover[q].min(1.0));
+                        self.blend((y * self.w + q) * 4, color, self.cover[q].min(1.0) * seen);
                     }
                 }
                 self.cover[min_x..=max_x].fill(0.0);

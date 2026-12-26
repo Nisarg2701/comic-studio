@@ -134,7 +134,7 @@ fn every_command_in_the_table_does_its_work() {
 
     let used = used.into_inner();
     assert!(commands().iter().all(|c| used.contains(c.name)), "a command has no test");
-    assert_eq!(used.len(), 55);
+    assert_eq!(used.len(), 56);
 }
 
 /// Beats and scripts are separate documents: after the first draft, no command on one touches the other.
@@ -200,7 +200,7 @@ fn the_mcp_server_answers_and_stays_up() {
     assert!(out[1..3].iter().all(|a| a["error"]["code"] == -32700));
     assert_eq!(out[3]["error"]["code"], -32601);
     assert_eq!(out[4], json!({"jsonrpc": "2.0", "id": "p", "result": {}}));
-    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 55);
+    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 56);
     assert_eq!(out[6]["result"]["isError"], false);
     assert_eq!(out[7]["result"]["isError"], true);
     assert!(out[8]["result"]["content"][0]["text"].as_str().unwrap().contains("\"doc\":\"t\""));

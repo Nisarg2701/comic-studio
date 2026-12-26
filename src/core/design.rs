@@ -18,6 +18,12 @@ pub struct Design {
     pub edge: String,
     pub fill: String,
     pub shadow: String,
+    /// The colour at the foot of a sound's letters; `letters` is then at their top.
+    pub fade: String,
+    /// One of `EFFECTS`, or empty for none, and its colour and strength.
+    pub effect: String,
+    pub spark: String,
+    pub power: i64,
     pub size: i64,
     pub width: i64,
     pub force: i64,
@@ -29,10 +35,10 @@ pub struct Design {
 }
 
 pub const SOUND_SHAPES: [&str; 4] = ["straight", "arc", "wave", "shake"];
-pub const BALLOON_SHAPES: [&str; 6] = ["round", "cloud", "burst", "shaky", "whisper", "box"];
-pub const FONTS: [&str; 6] = ["heavy", "wide", "narrow", "comic", "hand", "thin"];
+pub const BALLOON_SHAPES: [&str; 7] = ["round", "cloud", "burst", "shaky", "whisper", "box", "electric"];
+pub const FONTS: [&str; 14] = ["heavy", "wide", "narrow", "comic", "hand", "thin", "jagged", "chunky", "round", "brush", "scratchy", "stencil", "digital", "ancient"];
 /// Name, what the window calls it, least, most, and whether balloons have it too.
-pub const NUMBERS: [(&str, &str, i64, i64, bool); 8] = [
+pub const NUMBERS: [(&str, &str, i64, i64, bool); 9] = [
     ("size", "Size", 40, 300, true),
     ("width", "Outline", 0, 30, true),
     ("force", "Strength of the shape", -100, 100, true),
@@ -41,6 +47,7 @@ pub const NUMBERS: [(&str, &str, i64, i64, bool); 8] = [
     ("tall", "Height of letters", 50, 250, false),
     ("grow", "Grow from first to last", -100, 100, false),
     ("depth", "Depth of the shadow", 0, 60, false),
+    ("power", "Strength of the effect", 10, 200, false),
 ];
 
 impl Design {
@@ -71,6 +78,7 @@ impl Design {
             "tall" => &mut self.tall,
             "grow" => &mut self.grow,
             "depth" => &mut self.depth,
+            "power" => &mut self.power,
             _ => return None,
         })
     }
@@ -87,6 +95,7 @@ impl Design {
         let known: &[&str] = match name {
             "shape" => self.shapes(),
             "font" => &FONTS,
+            "effect" if self.is_sound() => &EFFECTS,
             _ => &[],
         };
         if !known.is_empty() && !known.contains(&v) {
@@ -94,6 +103,13 @@ impl Design {
         }
         if known.is_empty() && name != "name" && !v.is_empty() && hex_color(v).is_none() {
             return refuse(format!("{name} must be a colour like #ffcc00, or empty"));
+        }
+        if name == "effect" {
+            if self.power == 0 {
+                self.power = 100;
+            }
+            self.effect = if v == "none" { String::new() } else { v.into() };
+            return Ok(());
         }
         let to = match name {
             "name" => &mut self.name,
@@ -103,6 +119,8 @@ impl Design {
             "edge" => &mut self.edge,
             "fill" => &mut self.fill,
             "shadow" => &mut self.shadow,
+            "fade" => &mut self.fade,
+            "spark" => &mut self.spark,
             _ => return no_such(format!("part of a design called {name}")),
         };
         *to = v.into();
@@ -129,6 +147,21 @@ impl Design {
             ("edge", false) => (&self.edge, Some(0)),
             ("fill", false) => (&self.fill, Some(0xFFFFFF)),
             ("fill", true) => (&self.fill, None),
+            ("fade", _) => (&self.fade, None),
+            ("spark", _) => (
+                &self.spark,
+                Some(match self.effect.as_str() {
+                    "fire" => 0xF23A0C,
+                    "lightning" => 0xFFE23A,
+                    "crack" => 0xCFC6B4,
+                    "smoke" => 0x9C968C,
+                    "water" => 0x2F8FE0,
+                    "ice" => 0x8FD3F5,
+                    "glow" => 0xFFD86B,
+                    "" => return None,
+                    _ => return self.color("letters"),
+                }),
+            ),
             _ => (&self.shadow, None),
         };
         hex_color(said).or(usual)
@@ -141,6 +174,14 @@ impl Design {
             "comic" => Face::Talk,
             "hand" => Face::Hand,
             "thin" => Face::Thin,
+            "jagged" => Face::Jagged,
+            "chunky" => Face::Chunky,
+            "round" => Face::Round,
+            "brush" => Face::Brush,
+            "scratchy" => Face::Scratchy,
+            "stencil" => Face::Stencil,
+            "digital" => Face::Digital,
+            "ancient" => Face::Ancient,
             _ if self.is_sound() => Face::Sound,
             "heavy" => Face::Sound,
             _ => Face::Talk,
@@ -162,11 +203,12 @@ impl Design {
             extra(&self.fill)
         );
         if self.is_sound() {
-            out += &format!(", shadow {}", extra(&self.shadow));
+            out += &format!(", shadow {}, fade {}", extra(&self.shadow), extra(&self.fade));
+            out += &if self.effect.is_empty() { ", effect none".into() } else { format!(", effect {}, spark {}", self.effect, or(&self.spark)) };
         }
         let mut d = self.clone();
         for (name, _, _, _, both) in NUMBERS {
-            if let Some(n) = d.number(name).filter(|_| both || self.is_sound()) {
+            if let Some(n) = d.number(name).filter(|_| (both || self.is_sound()) && (name != "power" || !self.effect.is_empty())) {
                 out += &format!(", {name} {n}");
             }
         }
@@ -289,6 +331,14 @@ impl Letter {
                 std::iter::once(round.clone()).chain(bumps).collect()
             }
             "burst" => vec![star(x, y, rx * 1.04, ry * 1.04, ry * (0.2 + 0.7 * force))],
+            // Even teeth, each steep on one side, like a crackling radio.
+            "electric" => {
+                let n = ((rx + ry) * 3.2 / (ry * 0.4).max(16.0)).clamp(12.0, 40.0) as usize;
+                let out = 1.0 + 0.1 + 0.25 * force;
+                let on = along(&round, n * 4);
+                let tooth = |i: usize| [(on[i * 4], 1.0), (on[i * 4 + 3], out)];
+                vec![(0..n).flat_map(tooth).map(|(p, k)| (x + (p.0 - x) * (1.0 + (k - 1.0) * ry / rx), y + (p.1 - y) * k)).collect()]
+            }
             "shaky" => {
                 let at = |i: i32| {
                     let a = (i as f64 * 2.0).to_radians();
@@ -363,25 +413,43 @@ fn vivid(h: f64, dark: u32) -> u32 {
 
 /// What a sound is like, from its own letters first and then from what the panel shows.
 fn nature(sound: &str, text: &str) -> &'static str {
-    const HEARD: [(&str, &str); 7] = [
-        ("blast", "BOOM BLAM BANG KRAK CRACK CRASH WHAM THUD THUMP THWA POW SMASH SLAM DOOM DHOOM DHAM DHAD DHAAD BAM KABLA"),
-        ("water", "SPLASH SPLOSH SPLAT DRIP PLIP PLOP GLUG SLOSH GURGLE CHHAP"),
-        ("rumble", "RUMBLE GRR RRR CREAK RATTLE GROAN ROAR"),
-        ("zap", "ZAP BZZ ZZZ ZZT CRACKLE KZZ"),
-        ("rush", "WHOOSH SWOOSH SWISH FWOO ZOOM VOOM HISS SSS SSH SHH WHOO WHIZ"),
-        ("ring", "DING RING CLANG CHIME GONG TING JINGLE CLINK HUM OMM TONG"),
+    const HEARD: [(&str, &str); 13] = [
+        ("zap", "ZAP BZZ ZZZ ZZT CRACKLE KZZ KZT THUNDER"),
+        ("fire", "BOOM BLAM BANG DOOM DHOOM DHAM KABLA FWOOM FOOM"),
+        ("crack", "KRAK CRACK CRASH THUD THUMP KRUNCH CRUNCH SHATTER"),
+        ("hit", "WHAM THWA POW SMASH SLAM DHAD DHAAD BAM BIFF PUNCH WHACK"),
+        ("drip", "DRIP PLIP PLOP SPLAT SQUELCH GLORP"),
+        ("water", "SPLASH SPLOSH GLUG SLOSH GURGLE CHHAP"),
+        ("rumble", "RUMBLE"),
+        ("growl", "GRR RRR CREAK RATTLE GROAN ROAR"),
+        ("hiss", "HISS KSS PSS FSS POOF PUFF"),
+        ("rush", "WHOOSH SWOOSH SWISH FWOO ZOOM VOOM SSS SSH SHH WHOO WHIZ"),
+        ("hum", "HUM OMM"),
+        ("ring", "DING RING CLANG CHIME GONG TING JINGLE CLINK TONG"),
         ("small", "TAP TIK TICK CLICK CLACK SNAP TAK KNOCK SNIFF SIGH RUSTLE CREEP PAT"),
     ];
-    const SEEN: [(&str, &str); 5] = [
-        ("blast", "explo crash smash slam punch shatter collaps"),
+    const SEEN: [(&str, &str); 9] = [
+        ("zap", "lightning thunder electric spark"),
+        ("ice", "ice icy frost froze freez"),
+        ("fire", "explo fire flame burn blast"),
+        ("crack", "crash smash slam shatter collaps"),
+        ("hit", "punch kick"),
         ("water", "water rain river splash wave drip sea ocean"),
         ("rush", "wind flies runs races swing throws leap"),
         ("ring", "bell ring temple"),
         ("small", "quiet soft gentle creep tiptoe"),
     ];
     let (sound, text) = (sound.to_uppercase(), text.to_lowercase());
-    let hit = |list: &[(&'static str, &str)], s: &str| list.iter().find(|(_, w)| w.split(' ').any(|w| s.contains(w))).map(|x| x.0);
-    hit(&HEARD, &sound).or_else(|| hit(&SEEN, &text)).unwrap_or("plain")
+    let heard = HEARD.iter().find(|(_, w)| w.split(' ').any(|w| sound.contains(w))).map(|x| x.0);
+    // Whole words by their start, so a train is not rain.
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).collect();
+    let seen = SEEN.iter().find(|(_, w)| w.split(' ').any(|w| words.iter().any(|x| x.starts_with(w)))).map(|x| x.0);
+    match (heard, seen) {
+        // A crack or a boom where lightning strikes is thunder, and ice breaks as ice.
+        (Some("fire" | "crack" | "hit" | "rumble"), Some("zap")) => "zap",
+        (Some("crack" | "small" | "rush" | "hiss"), Some("ice")) => "ice",
+        _ => heard.or(seen).unwrap_or("plain"),
+    }
 }
 
 fn code(c: u32) -> String {
@@ -406,12 +474,19 @@ pub fn scene_design(l: &Line, text: &str, scene: Option<Scene>) -> Option<Design
             [d.size, d.width, d.force, d.angle, d.gap, d.tall, d.grow] = n;
         };
         let usual = match what {
-            "blast" => (set("shake", "wide", [140, 9, 45, -6, -4, 120, 0]), 12.0).1,
-            "water" => (set("wave", "hand", [115, 7, 60, 0, 2, 110, 0]), 195.0).1,
+            "fire" => (set("shake", "chunky", [140, 9, 45, -6, -2, 125, 0]), 30.0).1,
+            "crack" => (set("shake", "wide", [130, 9, 55, -6, -4, 125, 0]), 25.0).1,
+            "hit" => (set("shake", "wide", [140, 9, 45, -6, -4, 120, 0]), 12.0).1,
+            "water" => (set("wave", "brush", [125, 7, 60, 0, 2, 115, 0]), 200.0).1,
+            "drip" => (set("straight", "chunky", [110, 7, 0, 0, 2, 110, 0]), 195.0).1,
             "rumble" => (set("shake", "heavy", [120, 8, 80, 0, 6, 115, 0]), 25.0).1,
-            "zap" => (set("shake", "narrow", [130, 6, 90, -8, 0, 170, 0]), 55.0).1,
+            "growl" => (set("shake", "scratchy", [150, 8, 70, 0, 4, 120, 25]), 8.0).1,
+            "zap" => (set("shake", "jagged", [130, 7, 70, -8, 0, 140, 0]), 190.0).1,
+            "ice" => (set("shake", "stencil", [120, 7, 25, 0, 4, 120, 0]), 200.0).1,
+            "hiss" => (set("straight", "hand", [105, 6, 0, -6, 4, 100, 40]), 90.0).1,
             "rush" => (set("straight", "heavy", [115, 6, 0, -12, 4, 90, 70]), 200.0).1,
             "ring" => (set("arc", "heavy", [95, 6, 55, 0, 16, 100, 0]), 48.0).1,
+            "hum" => (set("arc", "round", [85, 5, 40, 0, 20, 100, 0]), 48.0).1,
             "small" => (set("straight", "hand", [70, 5, 0, -5, 6, 100, 0]), 48.0).1,
             _ => 42.0,
         };
@@ -424,11 +499,33 @@ pub fn scene_design(l: &Line, text: &str, scene: Option<Scene>) -> Option<Design
         let dark = scene.map(|s| s.back).filter(|b| contrast(*b, 0) < 5.0 && contrast(*b, 0) > contrast(edge, 0)).unwrap_or(edge);
         let front = vivid(h, dark);
         (d.letters, d.edge) = (code(front), code(edge));
-        if what == "blast" {
+        if what == "hit" {
             d.fill = code(vivid(h + 38.0, dark));
         }
-        if ["blast", "rumble"].contains(&what) {
+        if ["hit", "crack", "rumble"].contains(&what) {
             (d.shadow, d.depth) = (code(edge), 22);
+        }
+        // Fire, lightning and ice are known by their colours, so those do not follow the art.
+        let own = match what {
+            "fire" => ["#fff07a", "#ff4a12", "#2a0700"],
+            "zap" => ["#ffffff", "#5fd4ff", "#0b1440"],
+            "ice" => ["#ffffff", "#7cc8f2", "#0a2440"],
+            _ => ["", "", ""],
+        };
+        if !own[0].is_empty() {
+            [d.letters, d.fade, d.edge] = own.map(String::from);
+        }
+        let effect = match what {
+            "zap" => "lightning",
+            "rumble" | "hiss" => "smoke",
+            "rush" => "speed",
+            "ring" => "rings",
+            "hum" => "glow",
+            "fire" | "crack" | "water" | "drip" | "ice" => what,
+            _ => "",
+        };
+        if !effect.is_empty() {
+            (d.effect, d.power) = (effect.into(), 100);
         }
         return Some(d);
     }
@@ -445,6 +542,8 @@ pub fn scene_design(l: &Line, text: &str, scene: Option<Scene>) -> Option<Design
         ("Whisper", "whisper", 50, 4, 85)
     } else if said("radio phone speaker tv intercom recording") {
         ("Radio", "box", 50, 5, 95)
+    } else if said("robot machine computer static electr") {
+        ("Machine", "electric", 50, 5, 100)
     } else if said("monster demon ghost god divine serpent spirit echo growl") {
         ("Other voice", "shaky", 90, 7, 110)
     } else if said("weak scared cold shiver trembl hurt dying afraid") {

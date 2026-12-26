@@ -22,7 +22,7 @@ Use the `comic-studio` MCP tools for every read and change. Never edit the files
 5. Afterwards, `show` what you changed and run `validate` on that document. If the answer lists `clashes`, tell the user: they typed there at the same time and their words were kept.
 
 ## Sounds and balloons
-- The usual look is right until a scene is final. Then `design-scene` on that page or panel makes designs from its words, action and the colours of its art. Lines that already have a design keep it.
+- The usual look is right until a scene is final. Then `design-scene` on that page or panel makes designs from its words, action and the colours of its art, with an effect to match: fire for a blast, lightning for a zap, water, ice, smoke, cracks and others. Lines that already have a design keep it.
 - The studio keeps designs that every script can use: `show` with `doc` `+designs`. Look there first for a look the user already has, such as a character's balloon. `line-design` takes its id and gives the script its own copy. `design-keep` saves a script's design to the studio; do it when the user wants to use it again.
 - For your own, use `design-add`, then `line-design`. The shape, tilt and colour should come from what makes the sound in that scene, so two different sounds should not share one design.
 - Place lines with `line-place`. Keep them off faces and hands, in reading order from the top left, with the tail toward the mouth.

@@ -83,14 +83,29 @@ pub fn jpeg(p: &RgbaImage, quality: u8) -> Vec<u8> {
 
 // ---- fonts ----
 
-/// The lettering font ships beside the app. Sounds and captions use Windows fonts when they are there.
+/// The lettering font ships beside the app. The others are Windows and Office fonts; each names what stands in for
+/// it where it is missing, and the lettering font stands in for both.
 pub fn load_fonts(dir: &str, windows: &str) -> Res<Fonts> {
+    // In the order of `Face`, after `Talk`.
+    const FILES: [[&str; 2]; 13] = [
+        ["ARIALNB.TTF", ""],
+        ["impact.ttf", ""],
+        ["ariblk.ttf", ""],
+        ["segoeprb.ttf", ""],
+        ["Inkfree.ttf", ""],
+        ["SNAP____.TTF", "impact.ttf"],
+        ["SHOWG.TTF", "ariblk.ttf"],
+        ["COOPBL.TTF", "ariblk.ttf"],
+        ["FORTE.TTF", "segoeprb.ttf"],
+        ["CHILLER.TTF", "Inkfree.ttf"],
+        ["STENCIL.TTF", "impact.ttf"],
+        ["OCRAEXT.TTF", "consolab.ttf"],
+        ["VINERITC.TTF", "segoeprb.ttf"],
+    ];
     let open = |path: String| read_file(&path, MAX_MEDIA).ok().and_then(Ttf::open);
     let Some(talk) = open(format!("{dir}/ComicNeue-Bold.ttf")) else { return refuse(format!("the lettering font is missing: {dir}/ComicNeue-Bold.ttf")) };
-    let caption = open(format!("{windows}/ARIALNB.TTF")).unwrap_or(talk.clone());
-    let sound = open(format!("{windows}/impact.ttf")).unwrap_or(talk.clone());
-    let extra = |name: &str| open(format!("{windows}/{name}")).unwrap_or(talk.clone());
-    Ok(Fonts { wide: extra("ariblk.ttf"), hand: extra("segoeprb.ttf"), thin: extra("Inkfree.ttf"), talk, caption, sound })
+    let more = FILES.iter().map(|two| two.iter().filter(|n| !n.is_empty()).find_map(|n| open(format!("{windows}/{n}"))).unwrap_or(talk.clone()));
+    Ok(Fonts(std::iter::once(talk.clone()).chain(more).collect()))
 }
 
 // ---- drawing ----
@@ -160,7 +175,7 @@ impl Canvas {
         self.rect(r.x, r.y, r.w, r.h, if l.glow { 0 } else { 0x0B0D12 });
         self.frame(r, 4.0 * k, if l.glow { 0xF2C14E } else { 0xCFE3FF });
         for (j, row) in l.rows.iter().enumerate() {
-            self.text(&fonts.caption, row, l.x * k, (l.y - l.ry + 17.0 + l.lead * (j as f64 + 0.5)) * k, l.size * k, 0xFFFFFF);
+            self.text(fonts.of(Face::Caption), row, l.x * k, (l.y - l.ry + 17.0 + l.lead * (j as f64 + 0.5)) * k, l.size * k, 0xFFFFFF);
         }
     }
 
@@ -224,11 +239,12 @@ impl Canvas {
         }
     }
 
-    /// A designed sound: a burst if it has one, the shadow, the outline, then the letters.
+    /// A designed sound: a burst if it has one, its effect, the shadow, the outline, then the letters.
     fn sound(&mut self, l: &Letter, fonts: &Fonts, k: f64) {
         let Some(d) = &l.look else { return };
         let f = fonts.of(d.face());
         let mid = (l.x * k, l.y * k);
+        let lean = (d.angle as f64).to_radians();
         let edge = d.color("edge").unwrap_or(0);
         let mut word: Vec<Vec<Pt>> = vec![];
         for m in &l.marks {
@@ -238,26 +254,58 @@ impl Canvas {
             shape.iter_mut().flatten().for_each(|p| p.1 = y + (p.1 - y) * d.tall as f64 / 100.0);
             word.extend(turned(&shape, (x, y), m.turn, (0.0, 0.0)));
         }
-        let word = turned(&word, mid, (d.angle as f64).to_radians(), (0.0, 0.0));
+        let mut layers = effect(l, d, &|t, f| fonts.width(t, f));
+        for x in &mut layers {
+            x.loops.iter_mut().flatten().for_each(|p| *p = (mid.0 + p.0 * k, mid.1 + p.1 * k));
+            if x.part == Part::Word {
+                // Turned the way the letters are, or the two would cut holes in each other.
+                let area = |l: &Vec<Pt>| l.iter().zip(l.iter().cycle().skip(1)).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f64>();
+                let way = word.iter().map(area).fold(0.0, |m: f64, a| if a.abs() > m.abs() { a } else { m });
+                x.loops.iter_mut().filter(|l| area(l) * way < 0.0).for_each(|l| l.reverse());
+                word.append(&mut x.loops);
+            }
+            x.loops = turned(&x.loops, mid, lean, (0.0, 0.0));
+        }
+        let word = turned(&word, mid, lean, (0.0, 0.0));
         if let Some(c) = d.color("fill") {
             let s = star(mid.0, mid.1, l.rx * 1.2 * k, l.ry * 1.35 * k, l.ry * 0.9 * k);
             self.rim(std::slice::from_ref(&s), false, d.width as f64 * 2.0 * k, edge);
             self.fill(&[s], c);
         }
         // All copies in one filling, so where they overlap the edge stays clean.
-        let copies = |n: usize, from: f64| -> Vec<Vec<Pt>> {
-            let width = d.width as f64 * k;
+        let copies = |n: usize, width: f64, from: f64| -> Vec<Vec<Pt>> {
             let at = (0..n).map(|i| (i as f64 * std::f64::consts::TAU / n as f64).sin_cos());
             at.flat_map(|(s, c)| turned(&word, mid, 0.0, (width * c + from, width * s + from))).collect()
         };
+        if let Some(c) = d.color("spark").filter(|_| d.effect == "glow") {
+            for i in (1..=7).rev() {
+                self.shade(&copies(12, d.width as f64 * k + i as f64 * l.size * 0.045 * d.power as f64 / 100.0 * k, 0.0), 0.22, |_| c);
+            }
+        }
+        self.layers(&layers, Part::Behind, edge, k);
+        let width = d.width as f64 * k;
         if let Some(c) = d.color("shadow") {
-            let all: Vec<_> = (0..=d.depth / 2).flat_map(|i| copies(8, (d.depth - i * 2) as f64 * k)).collect();
+            let all: Vec<_> = (0..=d.depth / 2).flat_map(|i| copies(8, width, (d.depth - i * 2) as f64 * k)).collect();
             self.fill(&all, c);
         }
         if d.width > 0 {
-            self.fill(&copies(16, 0.0), edge);
+            self.fill(&copies(16, width, 0.0), edge);
         }
-        self.fill(&word, d.color("letters").unwrap_or(0));
+        let front = d.color("letters").unwrap_or(0);
+        let (top, low) = word.iter().flatten().fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
+        let fade = d.color("fade").unwrap_or(front);
+        self.shade(&word, 1.0, |y| mix(front, fade, ((y as f64 - top) / (low - top).max(1.0)).clamp(0.0, 1.0)));
+        self.layers(&layers, Part::Front, edge, k);
+    }
+
+    fn layers(&mut self, all: &[Layer], part: Part, edge: u32, k: f64) {
+        for x in all.iter().filter(|x| x.part == part) {
+            if x.edge > 0.0 {
+                self.rim(&x.loops, false, x.edge * 2.0 * k, edge);
+            }
+            // One by one, so shapes that overlap never cut holes in each other.
+            x.loops.iter().for_each(|l| self.fill(std::slice::from_ref(l), x.color));
+        }
     }
 
     /// Draws the lines of one panel at scale `k`.
@@ -266,10 +314,10 @@ impl Canvas {
             match l.kind {
                 LetterKind::Balloon => {}
                 LetterKind::Box => self.caption(l, fonts, k),
-                LetterKind::Hum => self.hum(l, &fonts.sound, k),
+                LetterKind::Hum => self.hum(l, fonts.of(Face::Sound), k),
                 LetterKind::Sound if l.look.is_some() => self.sound(l, fonts, k),
                 LetterKind::Sound => {
-                    let (f, s, x, y) = (&fonts.sound, l.size * k, l.x * k, l.y * k);
+                    let (f, s, x, y) = (fonts.of(Face::Sound), l.size * k, l.x * k, l.y * k);
                     self.edged(&f.shapes(&l.rows[0], x - f.width(&l.rows[0]) * s / 2.0, y + s * 0.36, s), (x, y), -0.07, 7.0 * k);
                 }
             }
@@ -340,7 +388,7 @@ pub fn draw_page(s: &Script, i: usize, fonts: &Fonts, pictures: &Pictures, width
         if let Some(p) = pictures.get(&q.image) {
             c.picture(p, r, q);
         } else if guide && q.sketch.is_empty() {
-            c.text(&fonts.sound, &(n + 1).to_string(), r.x + r.w / 2.0, r.y + r.h / 2.0, (150.0 * k).min(r.h * 0.3), 0xCFC8B8);
+            c.text(fonts.of(Face::Sound), &(n + 1).to_string(), r.x + r.w / 2.0, r.y + r.h / 2.0, (150.0 * k).min(r.h * 0.3), 0xCFC8B8);
         }
         for t in &q.sketch {
             let marks: Vec<Pt> = t.points.as_chunks::<2>().0.iter().map(|p| r.at(p[0].min(1000) as i64, p[1].min(1000) as i64)).collect();
@@ -381,7 +429,13 @@ pub fn draw_design(d: &Design, text: &str, fonts: &Fonts, w: usize, h: usize) ->
     let page = Cell { x: 0.0, y: 0.0, w: PAGE_W, h: PAGE_H };
     let mut ls = letters(&[line], page, std::slice::from_ref(d), &|t, f| fonts.width(t, f));
     let Some(l) = ls.first_mut() else { return c };
-    let room = if d.is_sound() && d.color("fill").is_none() { 1.12 } else { 1.7 };
+    let room = if d.is_sound() && d.color("fill").is_none() && d.effect.is_empty() {
+        1.12
+    } else if d.effect.is_empty() {
+        1.7
+    } else {
+        2.0
+    };
     let k = (w as f64 / l.rx / 2.0 / room).min(h as f64 / l.ry / 2.0 / (room + 0.2)).min(0.6);
     let at = (w as f64 / 2.0 / k, h as f64 / 2.0 / k);
     l.tip = l.tip.map(|t| (t.0 - l.x + at.0, t.1 - l.y + at.1));
@@ -439,8 +493,9 @@ pub fn fit_scene(root: &str, s: &mut Script, panels: &[usize], only: Option<usiz
                     // The whole word stays in its panel; only a burst may cross the edge.
                     let size = 104.0 * place_of(&q.lines, l.line).size as f64 / 100.0 * d.size as f64 / 100.0;
                     let (_, rx, ry) = strung(&line.text, &d, size, &|t, f| fonts.width(t, f));
-                    let room = if d.fill.is_empty() { 0.88 } else { 0.72 };
-                    d.size = (d.size as f64 * (r.w * room / rx / 2.0).min(r.h * 0.6 / ry / 2.0).min(1.0)).max(40.0) as i64;
+                    let room = if d.fill.is_empty() && d.effect.is_empty() { 0.88 } else { 0.72 };
+                    let high = if d.effect.is_empty() { 0.6 } else { 0.44 };
+                    d.size = (d.size as f64 * (r.w * room / rx / 2.0).min(r.h * high / ry / 2.0).min(1.0)).max(40.0) as i64;
                 }
                 s.panels[i].lines[l.line].design = s.keep_design(ids, d);
                 done += 1;

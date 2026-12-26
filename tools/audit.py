@@ -104,7 +104,7 @@ jobs += [(refuse, "missing file", "story-new", dict(name="F", file=os.path.join(
          (survive, "long text", "beat-edit", dict(story="sample", beat="1", notes="x" * 2_000_000)), (survive, "strange text", "beat-edit", dict(story="sample", beat="1", action="\u202e\u0000\ud7ff\U0001f600\r\n\t")),
          (refuse, "number out of range", "panel-edit", dict(script="sample/main", panel="99.99", text="x")), (refuse, "huge number", "script-restore", dict(script="sample/main", version="99999999999999999999")),
          (refuse, "negative", "script-restore", dict(script="sample/main", version="-1"))]
-for k, v in {"size": "99999999999999999999", "width": "-1", "force": "nan", "letters": "red", "edge": "#ggg", "font": "../x", "shape": "cloud"}.items():
+for k, v in {"size": "99999999999999999999", "width": "-1", "force": "nan", "letters": "red", "edge": "#ggg", "font": "../x", "shape": "cloud", "effect": "../x", "spark": "red", "power": "9999"}.items():
     jobs.append((refuse, f"design {k} {v}", "design-add", {"script": "sample/main", "kind": "sound", "name": "Bad", k: v}))
 jobs += [(refuse, "design of no kind", "design-add", dict(script="sample/main", kind="x", name="Bad")), (refuse, "no such design", "line-design", dict(script="sample/main", panel="1.1", line="1", design="../x")),
          (refuse, "scene of no panel", "design-scene", dict(script="sample/main", on="99.99"))]
@@ -129,6 +129,11 @@ except subprocess.TimeoutExpired:
     bad.append("mcp: hung")
 
 # 5. Damaged data files are refused and left alone.
+write(os.path.join("data", "designs.json"), b"{ broken")
+refuse("damaged studio designs", "design-add", kind="sound", name="x")
+if open(os.path.join(data, "designs.json"), "rb").read() != b"{ broken":
+    bad.append("damaged studio designs: overwritten")
+os.remove(os.path.join(data, "designs.json"))
 p = os.path.join(data, "stories", "sample", "story.json")
 good = open(p, "rb").read()
 for n, b in {"cut": good[: len(good) // 2], "empty": b"", "wrong": b"[1,2]", "binary": bytes(range(256))}.items():
@@ -142,9 +147,12 @@ write(os.path.join("data", "stories", "sample", "story.json"), good)
 p = os.path.join(data, "stories", "sample", "scripts", "main", "draft.json")
 good = open(p, "rb").read()
 doc = json.loads(good)
-wild = dict(size=2**63 - 1, width=-(2**63), force=10**18, angle=10**18, gap=-(10**18), tall=0, grow=10**18, depth=2**62, letters="red", edge="#", fill="#ffffff", shadow="#000000", font="?")
-kinds = [("sound", s) for s in ("arc", "wave", "shake", "?")] + [("balloon", s) for s in ("cloud", "burst", "shaky", "whisper", "box", "?")]
+wild = dict(size=2**63 - 1, width=-(2**63), force=10**18, angle=10**18, gap=-(10**18), tall=0, grow=10**18, depth=2**62, letters="red", edge="#", fill="#ffffff", shadow="#000000", fade="x", spark="?", power=2**63 - 1, font="?")
+effects = ("fire", "lightning", "crack", "smoke", "water", "drip", "ice", "speed", "rings", "glow", "?")
+kinds = [("sound", ("arc", "wave", "shake", "?")[i % 4]) for i in range(len(effects))] + [("balloon", s) for s in ("cloud", "burst", "shaky", "whisper", "box", "electric", "?")]
 doc["designs"] = [dict(wild, id=f"d-{i}", name="x", kind=k, shape=s) for i, (k, s) in enumerate(kinds)]
+for d, e in zip(doc["designs"], effects):
+    d["effect"] = e
 doc["panels"][0]["lines"] = [dict(who="SFX" if k == "sound" else "MIRA", text="BOOM " * 40, design=f"d-{i}") for i, (k, _) in enumerate(kinds)]
 write(p, json.dumps(doc).encode())
 survive("wild designs", "export", doc="sample/main", format="png", page="1", out=os.path.join(work, "wild.png"))

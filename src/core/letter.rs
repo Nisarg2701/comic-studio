@@ -26,6 +26,14 @@ pub enum Face {
     Wide,
     Hand,
     Thin,
+    Jagged,
+    Chunky,
+    Round,
+    Brush,
+    Scratchy,
+    Stencil,
+    Digital,
+    Ancient,
 }
 
 /// Gives the width of a text at size 1.
@@ -186,7 +194,7 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         let x = keep_in(x, rx + 24.0, room.x, room.w);
         let y = keep_in(y, ry + 24.0, room.y, room.h);
         // Bumps and spikes reach out, so the tail of such a balloon has further to go.
-        let reach = look.as_ref().map_or(0.0, |d| if ["cloud", "burst"].contains(&d.shape.as_str()) { ry * 0.55 } else { 0.0 });
+        let reach = look.as_ref().map_or(0.0, |d| if ["cloud", "burst", "electric"].contains(&d.shape.as_str()) { ry * 0.55 } else { 0.0 });
         let tip = match p.tail.as_str() {
             "point" => Some(r.at(p.tip_x, p.tip_y)),
             "none" => None,

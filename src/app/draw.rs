@@ -1019,10 +1019,19 @@ fn line_design(ui: &mut Ui, s: &mut State, l: &Line) {
 
 // ---- designs ----
 
-/// The words a design is shown with: the first line that has it.
+/// The words a design is shown with: the first line that has it, or else a sound's own name.
 fn sample(s: &State, d: &Design) -> String {
     let said = s.script.design_at(&d.id).map(|(i, k)| s.script.panels[i].lines[k].text.clone()).filter(|t| !t.is_empty());
-    said.unwrap_or(if d.is_sound() { "BOOM" } else { "What was that?" }.into())
+    said.unwrap_or(
+        if d.is_sound() && !d.name.is_empty() {
+            &d.name
+        } else if d.is_sound() {
+            "BOOM"
+        } else {
+            "What was that?"
+        }
+        .into(),
+    )
 }
 
 /// The chosen design, in its scene when a script uses it, then the studio's designs and those of the open script.
@@ -1115,6 +1124,15 @@ fn design_side(ui: &mut Ui, s: &mut State) {
     let studio = s.script.design(&d.id).is_none();
     para(ui, if studio { "Studio design" } else { "This script's own design" }, LABEL);
     edit_box(ui, s, spot(if studio { "shelf.name" } else { "design.name" }, &d.id), HEADING, true, "Name");
+    // First, so they are never below the long list of settings.
+    let mut ops = vec![("Copy", Btn::Plain, "copy"), ("Delete design", Btn::Quiet, "delete")];
+    if !studio && same_look(&s.shelf.designs, &d).is_none() {
+        ops.insert(0, ("Save to studio", Btn::Main, "keep"));
+    }
+    if let Some(what) = flow(ui, &ops) {
+        s.design_do(what);
+    }
+    let Some(d) = s.any_design(&s.design).cloned() else { return };
     let mut picked: Option<(&str, String)> = None;
     let words = |list: &[&'static str], now: &str| -> Vec<(String, Btn, String)> { list.iter().map(|x| (x[..1].to_uppercase() + &x[1..], on(*x == now), x.to_string())).collect() };
     para(ui, "Shape", LABEL);
@@ -1125,17 +1143,25 @@ fn design_side(ui: &mut Ui, s: &mut State) {
     if let Some(x) = flow(ui, &words(&FONTS, &d.font)) {
         picked = Some(("font", x));
     }
+    if d.is_sound() {
+        para(ui, "Effect", LABEL);
+        if let Some(x) = flow(ui, &words(&EFFECTS, if d.effect.is_empty() { "none" } else { &d.effect })) {
+            picked = Some(("effect", x));
+        }
+    }
     para(ui, "Colours", LABEL);
     let parts: &[(&str, &str)] = if d.is_sound() {
-        &[("letters", "Letters"), ("edge", "Outline"), ("fill", "Burst behind"), ("shadow", "Shadow")]
+        &[("letters", "Letters"), ("fade", "Letters, foot"), ("spark", "Effect"), ("edge", "Outline"), ("fill", "Burst behind"), ("shadow", "Shadow")]
     } else {
         &[("letters", "Words"), ("edge", "Outline"), ("fill", "Paper")]
     };
-    for (part, label) in parts {
+    for (part, label) in parts.iter().filter(|p| p.0 != "spark" || !d.effect.is_empty() && d.effect != "drip") {
         let said = match *part {
             "letters" => &d.letters,
             "edge" => &d.edge,
             "fill" => &d.fill,
+            "fade" => &d.fade,
+            "spark" => &d.spark,
             _ => &d.shadow,
         };
         ui.horizontal(|ui| {
@@ -1155,7 +1181,7 @@ fn design_side(ui: &mut Ui, s: &mut State) {
             if out.changed() {
                 picked = Some((part, format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])));
             }
-            if !said.is_empty() && btn(ui, if d.is_sound() && ["fill", "shadow"].contains(part) { "Take away" } else { "Usual" }, Btn::Quiet) {
+            if !said.is_empty() && btn(ui, if d.is_sound() && ["fill", "shadow", "fade"].contains(part) { "Take away" } else { "Usual" }, Btn::Quiet) {
                 picked = Some((part, String::new()));
             }
         });
@@ -1163,7 +1189,9 @@ fn design_side(ui: &mut Ui, s: &mut State) {
     let mut now = d.clone();
     for (name, label, lo, hi, both) in NUMBERS {
         // Only what can be seen to change.
-        let idle = name == "force" && ["straight", "round", "whisper", "box"].contains(&d.shape.as_str()) || name == "depth" && d.color("shadow").is_none();
+        let idle = name == "force" && ["straight", "round", "whisper", "box"].contains(&d.shape.as_str())
+            || name == "depth" && d.color("shadow").is_none()
+            || name == "power" && d.effect.is_empty();
         // Only an arc can bend the other way.
         let lo = if name == "force" && d.shape != "arc" { 0 } else { lo };
         let Some(n) = now.number(name).filter(|_| (both || d.is_sound()) && !idle) else { continue };
@@ -1178,13 +1206,6 @@ fn design_side(ui: &mut Ui, s: &mut State) {
         if name == "shadow" && !v.is_empty() && d.depth == 0 {
             s.set_design("depth", "20");
         }
-    }
-    let mut ops = vec![("Copy", Btn::Plain, "copy"), ("Delete design", Btn::Quiet, "delete")];
-    if !studio && same_look(&s.shelf.designs, &d).is_none() {
-        ops.insert(0, ("Save to studio", Btn::Main, "keep"));
-    }
-    if let Some(what) = flow(ui, &ops) {
-        s.design_do(what);
     }
 }
 
