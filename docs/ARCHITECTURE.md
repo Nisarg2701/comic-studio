@@ -23,7 +23,7 @@ It uses egui, which draws the whole window again for each frame.
 
 - `state.rs`: everything the window knows, what each click and key does to it, typing, undo. No disk and no screen.
 - `jobs.rs`: what needs the disk, a dialog or the clipboard. Screens leave jobs in a list, and they run after the frame.
-- `widgets.rs`: the look, the text field, the keys.
+- `widgets.rs`: the look, the text field, the keys. The window is drawn as a comic page: square panels with gutters, a yellow caption box for where you are, balloons for speech, tilted magenta for sounds.
 - `draw.rs`: the screens. They read the state and call it.
 - `tests.rs`: the state on its own, then the whole window driven without a screen.
 
