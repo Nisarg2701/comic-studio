@@ -27,6 +27,7 @@ pub enum Kind {
     Story,
     Script,
     Sheet,
+    Shelf,
 }
 
 /// Names one editable text: a field of the thing called `id`. `n` tells lines and photos apart.
@@ -180,9 +181,12 @@ pub struct State {
     pub story: Story,
     pub script: Script,
     pub sheet: Character,
+    /// The studio's designs, for every script.
+    pub shelf: Shelf,
     pub story_file: Open,
     pub script_file: Open,
     pub sheet_file: Open,
+    pub shelf_file: Open,
     pub section: String,
     pub beat: String,
     pub page: String,
@@ -251,6 +255,7 @@ impl Spot {
             "story" | "section" | "beat" => Some(Kind::Story),
             "script" | "page" | "panel" | "line" | "remark" | "design" => Some(Kind::Script),
             "sheet" | "part" | "photo" => Some(Kind::Sheet),
+            "shelf" => Some(Kind::Shelf),
             _ => None,
         }
     }
@@ -281,6 +286,7 @@ impl State {
             Kind::Story => encode(&self.story),
             Kind::Script => encode(&self.script),
             Kind::Sheet => encode(&self.sheet),
+            Kind::Shelf => encode(&self.shelf),
         }
     }
 
@@ -289,6 +295,7 @@ impl State {
             Kind::Story => &mut self.story_file,
             Kind::Script => &mut self.script_file,
             Kind::Sheet => &mut self.sheet_file,
+            Kind::Shelf => &mut self.shelf_file,
         }
     }
 
@@ -299,6 +306,7 @@ impl State {
             Kind::Story => decode(text).map(|x| self.story = x),
             Kind::Script => decode(text).map(|x| self.script = x),
             Kind::Sheet => decode(text).map(|x| self.sheet = x),
+            Kind::Shelf => decode(text).map(|x| self.shelf = x),
         };
         if done.is_err() {
             return false;
@@ -334,8 +342,8 @@ impl State {
         }
         let lines = s.script.panel_index(&s.panel).map_or(0, |i| s.script.panels[i].lines.len());
         s.line = s.line.filter(|k| *k < lines);
-        if s.script.design(&s.design).is_none() {
-            s.design = s.script.designs.first().map(|d| d.id.clone()).unwrap_or_default();
+        if s.any_design(&s.design).is_none() {
+            s.design = s.shelf.designs.iter().chain(&s.script.designs).next().map(|d| d.id.clone()).unwrap_or_default();
         }
     }
 
@@ -433,6 +441,7 @@ impl State {
             "line.text" => panel()?.lines.get(p.n)?.text.clone(),
             "line.who" => panel()?.lines.get(p.n)?.speaker(),
             "design.name" => self.script.design(&p.id)?.name.clone(),
+            "shelf.name" => self.shelf_design(&p.id)?.name.clone(),
             "sheet.name" => self.sheet.name.clone(),
             "sheet.title" => self.sheet.title.clone(),
             "sheet.intro" => self.sheet.intro.clone(),
@@ -486,6 +495,7 @@ impl State {
                 if field == "text" { r.text = t } else { r.reply = t }
             }
             "design" => self.script.designs.iter_mut().find(|d| d.id == p.id)?.name = t,
+            "shelf" => self.shelf.designs.iter_mut().find(|d| d.id == p.id)?.name = t,
             "panel" => {
                 let i = self.script.panel_index(&p.id)?;
                 let q = &mut self.script.panels[i];
@@ -1108,17 +1118,41 @@ impl State {
         (l.is_sound() || l.is_speech()).then_some((i, self.line?))
     }
 
+    pub fn shelf_design(&self, id: &str) -> Option<&Design> {
+        self.shelf.designs.iter().find(|d| d.id == id)
+    }
+
+    /// A design of the open script or of the studio.
+    pub fn any_design(&self, id: &str) -> Option<&Design> {
+        self.script.design(id).or_else(|| self.shelf_design(id))
+    }
+
+    /// Changes the list that holds the chosen design: the script's or the studio's.
+    fn change_designs(&mut self, studio: bool, tag: &str, f: impl FnOnce(&mut Vec<Design>)) {
+        if !studio {
+            return self.change_script(tag, |s| f(&mut s.designs));
+        }
+        let before = self.text_of(Kind::Shelf);
+        f(&mut self.shelf.designs);
+        self.mark(Kind::Shelf, before, tag);
+    }
+
     pub fn use_design(&mut self, id: &str) {
         let Some((i, k)) = self.chosen_line() else { return };
-        self.change_script("", |s| s.panels[i].lines[k].design = id.into());
+        let studio = if self.script.design(id).is_none() { self.shelf_design(id).cloned() } else { None };
+        let mut ids = self.ids();
+        self.change_script("", |s| {
+            s.panels[i].lines[k].design = studio.map_or(id.into(), |d| s.keep_design(&mut ids, d));
+        });
     }
 
     /// Changes one field of the chosen design. Dragging a slider is one undo step.
     pub fn set_design(&mut self, name: &str, v: &str) {
         let id = self.design.clone();
         let mut done = Ok(());
-        self.change_script(&format!("design {id} {name}"), |s| {
-            if let Some(d) = s.designs.iter_mut().find(|d| d.id == id) {
+        let studio = self.script.design(&id).is_none();
+        self.change_designs(studio, &format!("design {id} {name}"), |all| {
+            if let Some(d) = all.iter_mut().find(|d| d.id == id) {
                 done = d.set(name, v);
             }
         });
@@ -1130,10 +1164,22 @@ impl State {
     pub fn design_do(&mut self, what: &str) {
         self.leave();
         let id = self.ids().next("d");
-        let old = self.script.design(&self.design).cloned();
+        let old = self.any_design(&self.design).cloned();
+        // A new design belongs to the studio, unless it is made for a line of the script.
+        let studio = if matches!(what, "sound" | "balloon") { self.screen == Screen::Designs } else { self.script.design(&self.design).is_none() };
         let new = match what {
+            "keep" => {
+                let mut ids = self.ids();
+                self.change_designs(true, "", |all| old.into_iter().for_each(|d| drop(keep_design(all, &mut ids, d))));
+                return self.say("Saved to the studio. Every script can use it.");
+            }
             "delete" => {
-                self.change_script("", |s| s.drop_design(&old.map(|d| d.id).unwrap_or_default()));
+                let gone = old.map(|d| d.id).unwrap_or_default();
+                if studio {
+                    self.change_designs(true, "", |all| all.retain(|d| d.id != gone));
+                } else {
+                    self.change_script("", |s| s.drop_design(&gone));
+                }
                 self.settle();
                 return self.say("Design deleted. Ctrl+Z brings it back.");
             }
@@ -1141,9 +1187,9 @@ impl State {
             kind => Some(Design::new(&id, kind, if kind == "sound" { "New sound" } else { "New balloon" })),
         };
         let Some(new) = new else { return };
-        self.change_script("", |s| s.designs.push(new));
+        self.change_designs(studio, "", |all| all.push(new));
         self.design = id.clone();
-        self.edit(spot("design.name", &id));
+        self.edit(spot(if studio { "shelf.name" } else { "design.name" }, &id));
     }
 
     // ---- notes and characters ----

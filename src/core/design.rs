@@ -3,7 +3,7 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-/// The look of a sound or a balloon, kept in the script and used by any of its lines. An empty colour is the
+/// The look of a sound or a balloon, kept in a script and used by any of its lines, or in the studio for every script. An empty colour is the
 /// usual one. `fill` is the paper of a balloon, and behind a sound a burst that is there only when it has a colour.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -462,25 +462,50 @@ pub fn scene_design(l: &Line, text: &str, scene: Option<Scene>) -> Option<Design
     Some(d)
 }
 
+/// The studio's designs, for every script. A script that uses one gets its own copy, so changing a design here never
+/// changes a page that is finished.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shelf {
+    pub format: u64,
+    pub designs: Vec<Design>,
+}
+
+impl Default for Shelf {
+    fn default() -> Self {
+        Shelf { format: 1, designs: vec![] }
+    }
+}
+
+/// The design of `list` that looks like `d`, whatever its name.
+pub fn same_look<'a>(list: &'a [Design], d: &Design) -> Option<&'a Design> {
+    list.iter().find(|x| Design { id: d.id.clone(), name: d.name.clone(), ..(*x).clone() } == *d)
+}
+
+/// Adds `d` under a name of its own, or finds one that already looks the same. Gives back its id.
+pub fn keep_design(list: &mut Vec<Design>, ids: &mut Ids, mut d: Design) -> String {
+    if let Some(x) = same_look(list, &d) {
+        return x.id.clone();
+    }
+    d.id = ids.next("d");
+    let name = d.name.clone();
+    let mut n = 1;
+    while list.iter().any(|x| x.name == d.name) {
+        n += 1;
+        d.name = format!("{name} {n}");
+    }
+    list.push(d.clone());
+    d.id
+}
+
 impl Script {
     pub fn design(&self, id: &str) -> Option<&Design> {
         self.designs.iter().find(|d| d.id == id)
     }
 
     /// Adds `d` under a name of its own, or finds one that already looks the same. Gives back its id.
-    pub fn keep_design(&mut self, ids: &mut Ids, mut d: Design) -> String {
-        if let Some(x) = self.designs.iter().find(|x| Design { id: d.id.clone(), name: d.name.clone(), ..(*x).clone() } == d) {
-            return x.id.clone();
-        }
-        d.id = ids.next("d");
-        let name = d.name.clone();
-        let mut n = 1;
-        while self.designs.iter().any(|x| x.name == d.name) {
-            n += 1;
-            d.name = format!("{name} {n}");
-        }
-        self.designs.push(d.clone());
-        d.id
+    pub fn keep_design(&mut self, ids: &mut Ids, d: Design) -> String {
+        keep_design(&mut self.designs, ids, d)
     }
 
     /// Takes a design away. The lines that had it go back to the usual look.

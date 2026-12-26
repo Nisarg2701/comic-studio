@@ -23,8 +23,10 @@ This is the finished page.
 Sounds and balloons have one usual look until you want more.
 - When a panel is finished, press **Design for this scene** in Boards, or **Design this page for its scenes**. A crash gets a burst, a bell an arc, a rush of air letters that grow, in colours that stand out from the art. A line that says `thinks`, `whispers`, `shouts`, `radio`, `trembling` or `growls` in brackets after the name gets a balloon to match. Calm speech keeps the usual balloon.
 - Lines that already have a design keep it. To do one again, choose the line and press **Fit to scene**.
-- Under **Look** you can pick any design for the chosen line, or go back to **Usual**.
-- The **Designs** screen shows every design of the script. Make a new one or change the shape, letters, colours, outline, tilt and size, and see it in its panel as you go. Every line that uses it changes with it.
+- Under **Look** you can pick any design for the chosen line, from the script or marked **(studio)**, or go back to **Usual**.
+- **Designs**, under **Studio**, holds the designs every story and script can use. A script that uses one gets its own copy, so changing it in the studio later leaves finished pages as they are.
+- The same screen shows the designs only the open script has. **Save to studio** makes one reusable.
+- Make a new design or change the shape, letters, colours, outline, tilt and size, and see it as you go. Changing a script's own design changes every line there that uses it.
 
 It works from the sound's own letters, the words of the panel and the picture's colours. It does not understand what is drawn, so look at the result.
 

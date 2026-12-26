@@ -53,8 +53,14 @@ pub fn io_why(path: &str) -> impl Fn(std::io::Error) -> Refused {
     }
 }
 
+/// The key of the studio's designs. No story or character can have it.
+pub const SHELF: &str = "+designs";
+
 /// The file behind a key. Only ids made of lower case letters, digits and dashes can become part of a path.
 pub fn key_path(root: &str, key: &str) -> Res<String> {
+    if key == SHELF {
+        return Ok(format!("{root}/designs.json"));
+    }
     let parts: Vec<&str> = key.strip_prefix('@').unwrap_or(key).split('/').collect();
     match parts[..] {
         _ if !parts.iter().all(|p| valid_id(p)) => {}
@@ -171,6 +177,9 @@ pub fn time_secs(t: &str) -> Option<i64> {
 // ---- backups ----
 
 fn backup_dir(root: &str, key: &str) -> String {
+    if key == SHELF {
+        return format!("{root}/backups/designs");
+    }
     match key.strip_prefix('@') {
         Some(id) => format!("{root}/backups/character.{id}"),
         None => format!("{root}/backups/story.{}", key.replace('/', ".")),
@@ -286,6 +295,12 @@ pub fn load_story(root: &str, id: &str) -> Res<Story> {
         return refuse(format!("not a story id: {id}"));
     }
     load(&key_path(root, id)?, id)
+}
+
+/// The studio's designs. There are none before the first is kept.
+pub fn load_shelf(root: &str) -> Res<Shelf> {
+    let path = key_path(root, SHELF)?;
+    if exists(&path) { load(&path, SHELF) } else { Ok(Shelf::default()) }
 }
 
 pub fn load_script(root: &str, key: &str) -> Res<Script> {

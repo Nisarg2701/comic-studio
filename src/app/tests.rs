@@ -387,9 +387,26 @@ fn a_sound_is_designed_for_its_scene_and_changed_by_hand() {
     w.key(Key::Z, CTRL);
     w.key(Key::Z, CTRL);
     assert_eq!(w.s.script.design(&id), Some(&made));
+    w.click("Save to studio");
+    let kept = w.s.shelf.designs[0].clone();
+    assert_eq!(same_look(&w.s.shelf.designs, &made).map(|d| &d.name), Some(&made.name));
     w.click("New balloon");
     w.write("Ghost");
-    assert_eq!(w.s.script.designs.last().unwrap().name.trim_start_matches("New balloon"), "Ghost");
+    assert_eq!(w.s.shelf.designs.last().unwrap().name.trim_start_matches("New balloon"), "Ghost");
+    assert!(w.s.script.designs.iter().all(|d| d.is_sound()), "a new design belongs to the studio");
     w.click("Delete design");
-    assert!(w.s.script.designs.iter().all(|d| d.is_sound()));
+    assert_eq!(w.s.shelf.designs.len(), 1);
+    w.s.sync();
+    w.s.sync();
+    assert_eq!(load_shelf(&t.0).unwrap().designs, w.s.shelf.designs);
+    // Used by a line, a studio design becomes the script's own, so a later change to it leaves the page alone.
+    w.s.change_script("", |s| s.drop_design(&id));
+    w.s.pick_panel(&panel);
+    w.s.line = Some(k);
+    w.s.use_design(&kept.id);
+    let own = w.s.script.panels[q].lines[k].design.clone();
+    assert_ne!(own, kept.id);
+    w.s.design = kept.id;
+    w.s.set_design("size", "200");
+    assert_eq!((w.s.shelf.designs[0].size, w.s.script.design(&own).unwrap().size), (200, made.size));
 }

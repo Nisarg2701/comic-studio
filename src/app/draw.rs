@@ -266,8 +266,7 @@ fn rail(ui: &mut Ui, s: &mut State) {
             if !s.script_file.key.is_empty() {
                 let n = s.script.remarks.iter().filter(|r| !r.done).count();
                 let notes = if n > 0 { format!("Notes ({n} open)") } else { "Notes".into() };
-                for (name, x) in [("Boards", Screen::Boards), ("Designs", Screen::Designs), ("Table read", Screen::Read), (&notes, Screen::Remarks), ("Versions", Screen::Compare)]
-                {
+                for (name, x) in [("Boards", Screen::Boards), ("Table read", Screen::Read), (&notes, Screen::Remarks), ("Versions", Screen::Compare)] {
                     if nav(ui, name, s.screen == x) {
                         visit(s, x);
                     }
@@ -282,7 +281,7 @@ fn rail(ui: &mut Ui, s: &mut State) {
             ui.add_space(10.0);
             para(ui, "Studio", LABEL);
         });
-        for (name, x) in [("Characters", Screen::Cast), ("Find", Screen::Find), ("Settings", Screen::Settings)] {
+        for (name, x) in [("Characters", Screen::Cast), ("Designs", Screen::Designs), ("Find", Screen::Find), ("Settings", Screen::Settings)] {
             if nav(ui, name, s.screen == x) {
                 visit(s, x);
             }
@@ -303,7 +302,7 @@ fn top(ui: &mut Ui, s: &mut State) {
         Screen::Beats => (s.story.name.clone(), format!("{} beats, {}", s.story.beats.len(), s.story.status)),
         Screen::Boards if s.on.contains(&Switch::Spreads) => ("All pages".into(), script),
         Screen::Script | Screen::Boards => (page, script),
-        Screen::Designs => ("Designs".into(), format!("sounds and balloons of {script}")),
+        Screen::Designs => ("Designs".into(), "sounds and balloons for every script".into()),
         Screen::Read => ("Table read".into(), "every spoken line, in order".into()),
         Screen::Remarks => ("Notes".into(), script),
         Screen::Compare => ("Versions".into(), format!("{} saved", s.versions.len())),
@@ -996,6 +995,9 @@ fn line_design(ui: &mut Ui, s: &mut State, l: &Line) {
     para(ui, "Look", LABEL);
     let mut looks = vec![("Usual".to_string(), on(s.script.design(&l.design).is_none()), String::new())];
     looks.extend(s.script.designs.iter().filter(|d| d.suits(l)).map(|d| (d.name.clone(), on(d.id == l.design), d.id.clone())));
+    // The studio's designs, but not the ones the script has already taken in.
+    let studio = s.shelf.designs.iter().filter(|d| d.suits(l) && same_look(&s.script.designs, d).is_none());
+    looks.extend(studio.map(|d| (format!("{} (studio)", d.name), Btn::Plain, d.id.clone())));
     if let Some(id) = flow(ui, &looks) {
         s.use_design(&id);
     }
@@ -1023,14 +1025,14 @@ fn sample(s: &State, d: &Design) -> String {
     said.unwrap_or(if d.is_sound() { "BOOM" } else { "What was that?" }.into())
 }
 
-/// The chosen design in its scene, then every design of the script.
+/// The chosen design, in its scene when a script uses it, then the studio's designs and those of the open script.
 fn designs(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     let Some(fonts) = s.fonts.clone() else { return };
     if let Some(what) = flow(ui, &[("New sound", Btn::Main, "sound"), ("New balloon", Btn::Plain, "balloon")]) {
         s.design_do(what);
     }
     ui.add_space(10.0);
-    let Some(d) = s.script.design(&s.design).cloned() else {
+    let Some(d) = s.any_design(&s.design).cloned() else {
         para(ui, "Every sound and balloon has the usual look. Make a design here, or finish a panel in Boards and press Design for this scene.", PLAIN.of(MUTED));
         return;
     };
@@ -1061,10 +1063,20 @@ fn designs(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
         if let Some(tex) = shots.design(ui.ctx(), &fonts, &d, &sample(s, &d), size) {
             picture(ui, &tex, r);
         }
-        para(ui, "Not used yet. In Boards, choose a sound or balloon and pick this design under Look.", LABEL);
+        para(
+            ui,
+            if s.script.design(&d.id).is_some() {
+                "Not used yet. In Boards, choose a sound or balloon and pick this design under Look."
+            } else {
+                "To use it in any script, choose a sound or balloon in Boards and pick it under Look. The script gets its own copy, so changes here leave finished pages alone."
+            },
+            LABEL,
+        );
     }
-    for (title, sound) in [("Sounds", true), ("Balloons", false)] {
-        let list: Vec<Design> = s.script.designs.iter().filter(|x| x.is_sound() == sound).cloned().collect();
+    let here = format!("Only in {}, {}", s.story.name, s.script.name);
+    let part = |all: &[Design], sound: bool| all.iter().filter(|x| x.is_sound() == sound).cloned().collect::<Vec<_>>();
+    let own: Vec<Design> = s.script.designs.iter().filter(|d| same_look(&s.shelf.designs, d).is_none() || d.id == s.design).cloned().collect();
+    for (title, list) in [("Studio sounds", part(&s.shelf.designs, true)), ("Studio balloons", part(&s.shelf.designs, false)), (here.as_str(), own)] {
         if list.is_empty() {
             continue;
         }
@@ -1099,8 +1111,10 @@ fn designs(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
 }
 
 fn design_side(ui: &mut Ui, s: &mut State) {
-    let Some(d) = s.script.design(&s.design).cloned() else { return };
-    edit_box(ui, s, spot("design.name", &d.id), HEADING, true, "Name");
+    let Some(d) = s.any_design(&s.design).cloned() else { return };
+    let studio = s.script.design(&d.id).is_none();
+    para(ui, if studio { "Studio design" } else { "This script's own design" }, LABEL);
+    edit_box(ui, s, spot(if studio { "shelf.name" } else { "design.name" }, &d.id), HEADING, true, "Name");
     let mut picked: Option<(&str, String)> = None;
     let words = |list: &[&'static str], now: &str| -> Vec<(String, Btn, String)> { list.iter().map(|x| (x[..1].to_uppercase() + &x[1..], on(*x == now), x.to_string())).collect() };
     para(ui, "Shape", LABEL);
@@ -1165,7 +1179,11 @@ fn design_side(ui: &mut Ui, s: &mut State) {
             s.set_design("depth", "20");
         }
     }
-    if let Some(what) = flow(ui, &[("Copy", Btn::Plain, "copy"), ("Delete design", Btn::Quiet, "delete")]) {
+    let mut ops = vec![("Copy", Btn::Plain, "copy"), ("Delete design", Btn::Quiet, "delete")];
+    if !studio && same_look(&s.shelf.designs, &d).is_none() {
+        ops.insert(0, ("Save to studio", Btn::Main, "keep"));
+    }
+    if let Some(what) = flow(ui, &ops) {
         s.design_do(what);
     }
 }

@@ -100,6 +100,11 @@ pub fn view_panel(s: &Script, i: usize, label: &str, numbers: &Numbers) -> Strin
     out + &view_remarks(s, &q.id)
 }
 
+pub fn view_designs(list: &[Design]) -> String {
+    let all: String = list.iter().map(|d| d.show() + "\n").collect();
+    if all.is_empty() { "No designs yet: every sound and balloon has the usual look.\n".into() } else { all }
+}
+
 fn view_remarks(s: &Script, on: &str) -> String {
     let mut out = String::new();
     for r in s.remarks.iter().filter(|r| r.on == on) {
@@ -115,8 +120,7 @@ fn view_remarks(s: &Script, on: &str) -> String {
 pub fn view_script(s: &Script, numbers: &Numbers, only: &str) -> String {
     let mut page = None;
     if only == "designs" {
-        let list: Vec<String> = s.designs.iter().map(|d| d.show() + "\n").collect();
-        return if list.is_empty() { "No designs yet: every sound and balloon has the usual look.\n".into() } else { list.concat() };
+        return view_designs(&s.designs);
     }
     if !only.is_empty() {
         if let Ok(p) = s.find_page(only) {

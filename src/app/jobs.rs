@@ -9,7 +9,7 @@ use eframe::egui;
 
 /// Seconds between two backups of one document while someone is typing in the window.
 const BACKUP_EVERY: i64 = 600;
-const KINDS: [Kind; 3] = [Kind::Story, Kind::Script, Kind::Sheet];
+const KINDS: [Kind; 4] = [Kind::Story, Kind::Script, Kind::Sheet, Kind::Shelf];
 
 fn pick(title: &str, kinds: &[&str]) -> Option<String> {
     let got = rfd::FileDialog::new().set_title(title).add_filter("Files", kinds).pick_file()?;
@@ -28,6 +28,11 @@ impl State {
             return self.warn(format!("{root} is not there. Choose a folder in Settings."));
         }
         self.root = root;
+        self.shelf = load_shelf(&self.root).unwrap_or_else(|e| {
+            self.warn(e.0);
+            Shelf::default()
+        });
+        self.shelf_file = opened(SHELF, encode(&self.shelf), stamp(&self.root, SHELF));
         self.lists();
         if let Some(first) = self.stories.first() {
             self.load(&first.key.clone());
@@ -64,6 +69,10 @@ impl State {
 
     fn load_any(&mut self, key: &str) -> Res<()> {
         let s = self;
+        if key == SHELF {
+            s.screen = Screen::Designs;
+            return Ok(());
+        }
         if key.starts_with('@') {
             let c = load_character(&s.root, key)?;
             s.sheet_file = opened(key, encode(&c), stamp(&s.root, key));
@@ -106,7 +115,7 @@ impl State {
         s.lists();
         if !key.contains('/') {
             s.screen = Screen::Beats;
-        } else if !matches!(s.screen, Screen::Boards | Screen::Designs) {
+        } else if s.screen != Screen::Boards {
             s.screen = Screen::Script;
         }
         Ok(())
@@ -200,7 +209,8 @@ impl State {
         let (name, args): (&str, Vec<(&str, &str)>) = match self.screen {
             Screen::Beats => ("show", vec![("doc", story), ("at", &self.section)]),
             Screen::Script | Screen::Boards => ("show", vec![("doc", script), ("at", &page)]),
-            Screen::Designs => ("show", vec![("doc", script), ("at", "designs")]),
+            Screen::Designs if self.script.design(&self.design).is_some() => ("show", vec![("doc", script), ("at", "designs")]),
+            Screen::Designs => ("show", vec![("doc", SHELF)]),
             Screen::Read | Screen::Remarks => ("show", vec![("doc", script)]),
             Screen::Compare if self.compared > 0 => ("script-compare", vec![("script", script), ("from", &from)]),
             Screen::Compare => ("script-versions", vec![("script", script)]),

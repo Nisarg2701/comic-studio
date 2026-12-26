@@ -8,6 +8,7 @@ stories/STORY/story.json                        a storyboard
 stories/STORY/scripts/SCRIPT/draft.json         the working draft of a script
 stories/STORY/scripts/SCRIPT/v0001.json         a saved version, never changed again
 characters/NAME.json                            a character sheet
+designs.json                                    the studio's designs, for every script
 media/HASH.jpg, HASH.png                        pictures, named by their content
 backups/                                        copies made by the app
 conflicts/                                      words that lost when two writers changed the same place
@@ -15,7 +16,7 @@ cache/                                          small copies of photos; safe to 
 .lock                                           held for a moment while anyone writes
 ```
 
-Folder names are lower case letters, digits and hyphens. In commands a story is `night-tram`, a script `night-tram/main`, a character `@mira`.
+Folder names are lower case letters, digits and hyphens. In commands a story is `night-tram`, a script `night-tram/main`, a character `@mira`, and the studio's designs `+designs`.
 
 ## Rules that hold everywhere
 
@@ -50,7 +51,7 @@ Folder names are lower case letters, digits and hyphens. In commands a story is 
 
 The script is a copy, not a view: after the first draft nothing done to the beats changes a script, and nothing done to a script changes the beats. `beats` in a panel is only a link back to where it came from.
 
-**Design**: `id`; `name`; `kind`, `sound` or `balloon`; and how it looks. A line whose design is missing has the usual look.
+**Design**: `id`; `name`; `kind`, `sound` or `balloon`; and how it looks. A line whose design is missing has the usual look. `designs.json` holds `format` and `designs` of the same kind for every script. A script that uses one gets its own copy with its own id, so changing a studio design never changes a page.
 
 | Key | Meaning |
 |---|---|

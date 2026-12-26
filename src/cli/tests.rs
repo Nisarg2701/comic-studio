@@ -80,7 +80,18 @@ fn every_command_in_the_table_does_its_work() {
     assert!(got(&call("show", &[("doc", "tram/main"), ("at", "designs")]), "text").contains("size 140"));
     // The test program has no fonts beside it, so only the refusals can be tried here.
     assert!(try_call("design-scene", &[k, ("on", "2"), ("line", "1")]).is_err());
+    let studio = got(&call("design-keep", &[k, ("design", &d)]), "id");
+    assert_eq!(got(&call("design-keep", &[k, ("design", &d)]), "id"), studio, "kept once");
     call("design-delete", &[k, ("design", &d)]);
+    call("line-design", &[k, ("panel", "2.1"), ("line", "2"), ("design", &studio)]);
+    call("design-edit", &[("design", &studio), ("size", "90")]);
+    let seen = |doc: &str| got(&call("show", &[("doc", doc), ("at", "designs")]), "text");
+    assert!(seen("+designs").contains("size 90") && seen("tram/main").contains("size 140"), "a script keeps its own copy");
+    let ghost = got(&call("design-add", &[("kind", "balloon"), ("name", "Ghost")]), "id");
+    assert!(try_call("line-design", &[k, ("panel", "2.1"), ("line", "2"), ("design", &ghost)]).is_err());
+    call("design-delete", &[("design", &ghost)]);
+    assert!(try_call("design-delete", &[("design", &ghost)]).is_err());
+    assert!(!seen("+designs").contains("Ghost"));
     call("line-delete", &[k, ("panel", "2.1"), ("line", "2")]);
     let r = got(&call("remark-add", &[k, ("on", "2.1"), ("text", "Too dark?")]), "id");
     call("remark-edit", &[k, ("remark", &r), ("reply", "Fixed"), ("done", "true")]);

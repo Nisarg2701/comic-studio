@@ -21,7 +21,7 @@ pub struct Command {
 /// One command per line: `name | help | *needed=help; optional=help`.
 const TABLE: &str = "\
 info | Where the data is and what is in it: stories, scripts, characters. |
-show | Read a document as text with ids. This is what the Agent view in the window shows. | *doc=story id, story/script, or @character; at=only this section, beat, page or panel (id or printed number), or designs for a script's designs
+show | Read a document as text with ids. This is what the Agent view in the window shows. | *doc=story id, story/script, @character, or +designs for the studio's designs; at=only this section, beat, page or panel (id or printed number), or designs for a script's designs
 search | Find text in every beat, panel and character sheet, in any case. | *text=what to look for; doc=only in this document
 validate | List problems: broken links, wrong grids, crowded balloons, dashes in dialogue. | doc=only this document
 export | Write a document as Markdown, PDF, JSON or finished pages. | *doc=story id, story/script, or @character; *format=md, pdf, json, pages for a PDF of finished pages, png, or print for JPG pages sharpened with Upscayl; *out=file to write; version=saved version number, for a script; page=only this page, for pages, png and print
@@ -59,10 +59,11 @@ line-add | Add a balloon, caption or sound to a panel. | *script=story/script; *
 line-edit | Change the words of a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; text=; who=; mod=
 line-delete | Remove a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1
 line-place | Place a balloon on the page. Positions are thousandths of the panel. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; x=; y=; size=60 to 160 percent; tail=auto, none or point; tip_x=; tip_y=; chain=true or false; reset=true to go back to the automatic place
-line-design | Give a sound or balloon a design, or its usual look back. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; *design=design id, or empty for the usual look
-design-add | Make a design for sounds or balloons. List designs with show --at designs, and see them drawn with export --format png --page. | *script=story/script; *kind=sound or balloon; *name=what to call it; shape=sounds straight, arc, wave or shake, balloons round, cloud, burst, shaky, whisper or box; font=heavy, wide, narrow, comic, hand or thin; letters=colour like #ffcc00, or empty for the usual; edge=outline colour; fill=paper of a balloon, or a burst behind a sound; shadow=colour of a sound's block shadow; size=40 to 300 percent; width=outline, 0 to 30; force=strength of the shape, -100 to 100; angle=tilt of a sound in degrees, -60 to 60, minus rises to the right; gap=space between a sound's letters, -20 to 80; tall=height of a sound's letters, 50 to 250 percent; grow=-100 to 100, from first letter to last; depth=length of the shadow, 0 to 60
-design-edit | Change a design. Every line that uses it changes. | *script=story/script; *design=design id; name=; shape=sounds straight, arc, wave or shake, balloons round, cloud, burst, shaky, whisper or box; font=heavy, wide, narrow, comic, hand or thin; letters=colour like #ffcc00, or empty for the usual; edge=outline colour; fill=paper of a balloon, or a burst behind a sound; shadow=colour of a sound's block shadow; size=40 to 300 percent; width=outline, 0 to 30; force=strength of the shape, -100 to 100; angle=tilt of a sound in degrees, -60 to 60, minus rises to the right; gap=space between a sound's letters, -20 to 80; tall=height of a sound's letters, 50 to 250 percent; grow=-100 to 100, from first letter to last; depth=length of the shadow, 0 to 60
-design-delete | Delete a design. Its lines get the usual look back. | *script=story/script; *design=design id
+line-design | Give a sound or balloon a design, or its usual look back. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; *design=id of a design of the script or the studio, or empty for the usual look
+design-add | Make a design for sounds or balloons. List a script's designs with show --at designs and the studio's with show --doc +designs. | script=story/script, or empty for a studio design that every script can use; *kind=sound or balloon; *name=what to call it; shape=sounds straight, arc, wave or shake, balloons round, cloud, burst, shaky, whisper or box; font=heavy, wide, narrow, comic, hand or thin; letters=colour like #ffcc00, or empty for the usual; edge=outline colour; fill=paper of a balloon, or a burst behind a sound; shadow=colour of a sound's block shadow; size=40 to 300 percent; width=outline, 0 to 30; force=strength of the shape, -100 to 100; angle=tilt of a sound in degrees, -60 to 60, minus rises to the right; gap=space between a sound's letters, -20 to 80; tall=height of a sound's letters, 50 to 250 percent; grow=-100 to 100, from first letter to last; depth=length of the shadow, 0 to 60
+design-edit | Change a design. Every line of the script that uses it changes. Changing a studio design leaves the scripts that already use it as they are. | script=story/script, or empty for a studio design; *design=design id; name=; shape=sounds straight, arc, wave or shake, balloons round, cloud, burst, shaky, whisper or box; font=heavy, wide, narrow, comic, hand or thin; letters=colour like #ffcc00, or empty for the usual; edge=outline colour; fill=paper of a balloon, or a burst behind a sound; shadow=colour of a sound's block shadow; size=40 to 300 percent; width=outline, 0 to 30; force=strength of the shape, -100 to 100; angle=tilt of a sound in degrees, -60 to 60, minus rises to the right; gap=space between a sound's letters, -20 to 80; tall=height of a sound's letters, 50 to 250 percent; grow=-100 to 100, from first letter to last; depth=length of the shadow, 0 to 60
+design-delete | Delete a design. Its lines get the usual look back. Deleting a studio design changes no script. | script=story/script, or empty for a studio design; *design=design id
+design-keep | Keep a script's design in the studio, so every script can use it. | *script=story/script; *design=design id
 design-scene | Make designs that suit a finished scene, from the words, the action and the colours of the art. Lines that have a design keep it. | *script=story/script; *on=page or panel; line=number of one line to design again, when on is a panel
 remark-add | Leave a remark on a page or panel. | *script=story/script; *on=page or panel; *text=
 remark-edit | Answer or close a remark. | *script=story/script; *remark=remark id; text=; reply=; done=true or false
@@ -206,7 +207,9 @@ pub fn run(root: &str, name: &str, a: &Args) -> Res<Value> {
     if let Some(k) = a.0.keys().find(|k| !cmd.args.iter().any(|x| x.name == *k)) {
         return refuse(format!("{name} does not take {k}"));
     }
-    if a.has("beat") || name == "beat-add" || name.starts_with("section-") || name == "story-edit" {
+    if name.starts_with("design-") && a.line("script").is_empty() {
+        run_shelf(root, name, a)
+    } else if a.has("beat") || name == "beat-add" || name.starts_with("section-") || name == "story-edit" {
         run_story(root, name, a)
     } else if a.has("script") && !name.starts_with("script-") || name == "script-edit" {
         run_script(root, name, a)
@@ -215,6 +218,29 @@ pub fn run(root: &str, name: &str, a: &Args) -> Res<Value> {
     } else {
         run_other(root, name, a)
     }
+}
+
+/// Commands on the studio's own designs.
+fn run_shelf(root: &str, name: &str, a: &Args) -> Res<Value> {
+    let mut s = load_shelf(root)?;
+    let base = encode(&s);
+    let mut id = a.line("design");
+    if name == "design-add" {
+        id = seed().next("d");
+        s.designs.push(new_design(&id, &a.line("kind"))?);
+    }
+    let i = find_design(&s.designs, &id)?;
+    if name == "design-delete" {
+        s.designs.remove(i);
+    } else {
+        set_design(s.designs.get_mut(i), a)?;
+    }
+    save_text(root, SHELF, &base, &encode(&s), 0)?;
+    Ok(answer(&[("doc", SHELF.into()), ("id", id.into())]))
+}
+
+fn new_design(id: &str, kind: &str) -> Res<Design> {
+    if ["sound", "balloon"].contains(&kind) { Ok(Design::new(id, kind, "")) } else { refuse("kind must be sound or balloon") }
 }
 
 fn run_story(root: &str, name: &str, a: &Args) -> Res<Value> {
@@ -437,30 +463,41 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
             s.panels[q].lines[k].place = if a.yes("reset")? { None } else { Some(at) };
         }
         "line-design" => {
-            let id = a.line("design");
-            let l = &s.panels[q].lines[k];
-            if !id.is_empty() && !find_design(&s, &id).map(|i| s.designs[i].suits(l))? {
-                return refuse("a sound takes a sound design, and dialogue a balloon design");
+            let mut id = a.line("design");
+            if !id.is_empty() {
+                let shelf = if s.design(&id).is_some() { vec![] } else { load_shelf(root)?.designs };
+                let from = if shelf.is_empty() { &s.designs } else { &shelf };
+                let d = from[find_design(from, &id)?].clone();
+                if !d.suits(&s.panels[q].lines[k]) {
+                    return refuse("a sound takes a sound design, and dialogue a balloon design");
+                }
+                if !shelf.is_empty() {
+                    id = s.keep_design(&mut ids, d);
+                }
             }
             s.panels[q].lines[k].design = id;
         }
         "design-add" => {
-            let kind = a.line("kind");
-            if !["sound", "balloon"].contains(&kind.as_str()) {
-                return refuse("kind must be sound or balloon");
-            }
             made = ids.next("d");
-            s.designs.push(Design::new(&made, &kind, ""));
+            s.designs.push(new_design(&made, &a.line("kind"))?);
             set_design(s.designs.last_mut(), a)?;
         }
         "design-edit" => {
-            let i = find_design(&s, &a.line("design"))?;
+            let i = find_design(&s.designs, &a.line("design"))?;
             made = s.designs[i].id.clone();
             set_design(s.designs.get_mut(i), a)?;
         }
         "design-delete" => {
-            let i = find_design(&s, &a.line("design"))?;
+            let i = find_design(&s.designs, &a.line("design"))?;
             s.drop_design(&s.designs[i].id.clone());
+        }
+        "design-keep" => {
+            let d = s.designs[find_design(&s.designs, &a.line("design"))?].clone();
+            let mut shelf = load_shelf(root)?;
+            let base = encode(&shelf);
+            let id = keep_design(&mut shelf.designs, &mut ids, d);
+            save_text(root, SHELF, &base, &encode(&shelf), 0)?;
+            return Ok(answer(&[("doc", SHELF.into()), ("id", id.into())]));
         }
         "design-scene" => {
             let on = a.line("on");
@@ -543,8 +580,8 @@ fn find_remark(s: &Script, a: &Args) -> Res<usize> {
     s.remarks.iter().position(|r| r.id == id).map_or_else(|| no_such(format!("remark {id}")), Ok)
 }
 
-fn find_design(s: &Script, id: &str) -> Res<usize> {
-    s.designs.iter().position(|d| d.id == id).map_or_else(|| no_such(format!("design {id}")), Ok)
+fn find_design(list: &[Design], id: &str) -> Res<usize> {
+    list.iter().position(|d| d.id == id).map_or_else(|| no_such(format!("design {id}")), Ok)
 }
 
 fn set_design(d: Option<&mut Design>, a: &Args) -> Res<()> {
@@ -653,6 +690,9 @@ fn run_character(root: &str, name: &str, a: &Args) -> Res<Value> {
 
 /// The text the Agent view and `show` give for a document.
 pub fn show_text(root: &str, doc: &str, at: &str) -> Res<String> {
+    if doc == SHELF {
+        return Ok(view_designs(&load_shelf(root)?.designs));
+    }
     if doc.starts_with('@') {
         let c = load_character(root, doc)?;
         let mut out = view_character(&c) + "\n";
@@ -676,6 +716,11 @@ pub fn issues(root: &str, doc: &str) -> Vec<Issue> {
             Ok(l) => out.extend(l),
             Err(e) => out.push(Issue { level: "error", doc: d, at: "file".into(), text: e.0 }),
         }
+    }
+    if (doc.is_empty() || doc == SHELF)
+        && let Err(e) = load_shelf(root)
+    {
+        out.push(Issue { level: "error", doc: SHELF.into(), at: "file".into(), text: e.0 });
     }
     out
 }
@@ -767,7 +812,8 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
                     load_story(root, d).map(|x| x.name)
                 }
             };
-            let docs = all_docs(root).into_iter().map(|d| Ok(json!({"name": title(&d)?, "doc": d}))).collect::<Res<Vec<_>>>()?;
+            let mut docs = all_docs(root).into_iter().map(|d| Ok(json!({"name": title(&d)?, "doc": d}))).collect::<Res<Vec<_>>>()?;
+            docs.push(json!({"name": "Designs for every script", "doc": SHELF}));
             answer(&[("data", root.into()), ("docs", docs.into())])
         }
         "show" => answer(&[("text", show_text(root, &doc, &a.line("at"))?.into()), ("doc", doc.into())]),
