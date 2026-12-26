@@ -14,6 +14,11 @@ use std::collections::HashMap;
 
 const RAIL_W: f32 = 212.0;
 const SIDE_W: f32 = 292.0;
+/// The space between the panels of the window.
+const GUTTER: i8 = 10;
+/// Behind a design: a grey that stands for art, and the dark of a button.
+const CARD: u32 = 0x9A9CA5;
+const TILE: u32 = 0x24262E;
 const PHOTO_H: f32 = 170.0;
 const THUMB_W: f32 = 132.0;
 const READ_PAGES: usize = 10;
@@ -83,7 +88,7 @@ impl Shots {
     }
 
     /// A design on a card of its own.
-    fn design(&mut self, ctx: &egui::Context, fonts: &Fonts, d: &Design, text: &str, size: Vec2) -> Option<TextureHandle> {
+    fn design(&mut self, ctx: &egui::Context, fonts: &Fonts, d: &Design, text: &str, size: Vec2, ground: u32) -> Option<TextureHandle> {
         let k = ctx.pixels_per_point();
         let (w, h) = ((size.x * k).round() as usize, (size.y * k).round() as usize);
         let key = format!("design {} {h}", d.id);
@@ -101,7 +106,7 @@ impl Shots {
             return None;
         }
         self.left -= 1;
-        let c = draw_design(d, text, fonts, w, h);
+        let c = draw_design(d, text, fonts, w, h, ground);
         let tex = ctx.load_texture(&key, egui::ColorImage::from_rgba_unmultiplied([c.w, c.h], &c.px), TextureOptions::LINEAR);
         self.made.insert(key, Shot { sig, rev: 0, w, tex: tex.clone() });
         Some(tex)
@@ -143,33 +148,40 @@ fn pad(left: i8, right: i8, top: i8, bottom: i8) -> Margin {
     Margin { left, right, top, bottom }
 }
 
+/// A panel of the window.
+fn framed(fill: Color32) -> Frame {
+    Frame::new().fill(fill).stroke(egui::Stroke::new(1.0, EDGE))
+}
+
 pub fn draw(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     if shots.root != s.root {
         *shots = Shots { root: s.root.clone(), ..Shots::default() };
     }
     shots.left = PER_FRAME;
+    ui.painter().rect_filled(ui.max_rect(), 0.0, RAIL);
     Panel::left("rail").exact_size(RAIL_W).resizable(false).show_separator_line(false).frame(Frame::new().fill(RAIL).inner_margin(pad(12, 12, 16, 8))).show(ui, |ui| rail(ui, s));
-    Panel::top("top").exact_size(54.0).resizable(false).show_separator_line(false).frame(Frame::new().fill(GROUND).inner_margin(pad(20, 20, 0, 0))).show(ui, |ui| top(ui, s));
+    Panel::top("top").exact_size(54.0).resizable(false).show_separator_line(false).frame(Frame::new().fill(RAIL).inner_margin(pad(4, GUTTER, 0, 0))).show(ui, |ui| top(ui, s));
     if matches!(s.screen, Screen::Beats | Screen::Script | Screen::Boards) && !s.blank() {
         Panel::top("strip")
             .exact_size(34.0)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(GROUND).inner_margin(pad(20, 20, 0, 0)))
+            .frame(Frame::new().fill(RAIL).inner_margin(pad(4, GUTTER, 0, 0)))
             .show(ui, |ui| strip(ui, s));
     }
-    let side = !s.agent && !s.blank() && !matches!(s.screen, Screen::Find | Screen::Settings | Screen::Read);
+    let side = !s.agent && !s.blank() && !matches!(s.screen, Screen::Find | Screen::Settings | Screen::Read) && !(s.screen == Screen::Designs && s.any_design(&s.design).is_none());
     if side {
-        Panel::right("side").exact_size(SIDE_W).resizable(false).show_separator_line(false).frame(Frame::new().fill(SIDE)).show(ui, |ui| {
+        let frame = framed(SIDE).outer_margin(pad(0, GUTTER, GUTTER, GUTTER));
+        Panel::right("side").exact_size(SIDE_W + GUTTER as f32).resizable(false).show_separator_line(false).frame(frame).show(ui, |ui| {
             ScrollArea::vertical().id_salt(("side", s.screen as u8)).auto_shrink(false).show(ui, |ui| {
                 Frame::new().inner_margin(pad(18, 18, 16, 40)).show(ui, |ui| {
-                    ui.set_width(SIDE_W - 36.0);
+                    ui.set_width(SIDE_W - 38.0);
                     ui.spacing_mut().item_spacing.y = 9.0;
                     match s.screen {
                         Screen::Beats => beats_side(ui, s),
                         Screen::Script => script_side(ui, s, shots),
                         Screen::Boards => board_side(ui, s),
-                        Screen::Designs => design_side(ui, s),
+                        Screen::Designs => design_side(ui, s, shots),
                         Screen::Remarks => remarks_side(ui, s),
                         Screen::Compare => compare_side(ui, s),
                         _ => cast_side(ui, s),
@@ -179,7 +191,7 @@ pub fn draw(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
         });
     }
     let board = !s.agent && !s.blank() && s.screen == Screen::Boards && !s.on.contains(&Switch::Spreads);
-    CentralPanel::default().frame(Frame::new().fill(GROUND)).show(ui, |ui| {
+    CentralPanel::default().frame(framed(GROUND).outer_margin(pad(0, GUTTER, GUTTER, GUTTER))).show(ui, |ui| {
         if board {
             Frame::new().inner_margin(pad(20, 20, 14, 14)).show(ui, |ui| boards(ui, s, shots));
             return;
@@ -205,9 +217,14 @@ pub fn draw(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
 // ---- frame ----
 
 fn nav(ui: &mut Ui, text: &str, on: bool) -> bool {
-    let color = if on { Color32::WHITE } else { SOFT };
-    block(ui, ("nav", text), text, if on { CONTROL } else { NONE }, if on { CONTROL } else { RAISED }, Margin::symmetric(10, 6), |ui| {
-        fit(ui, text, ui.available_width(), PLAIN.of(color))
+    // Where you are is a caption box.
+    let (color, fill, over) = if on { (GROUND, YELLOW, YELLOW) } else { (SOFT, NONE, CONTROL) };
+    block(ui, ("nav", text), text, fill, over, Margin::symmetric(10, 6), |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            glyph(ui, text.split([':', '(']).next().unwrap_or(text).trim(), color);
+            fit(ui, text, ui.available_width(), PLAIN.size(16.0, 21.0).head().of(color));
+        });
     })
     .clicked()
 }
@@ -312,12 +329,12 @@ fn top(ui: &mut Ui, s: &mut State) {
     };
     ui.horizontal_centered(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        fit(ui, &title, w * 0.36, HEADING.size(25.0, 32.0));
+        fit(ui, &title, w * 0.36, HEADING.size(27.0, 34.0));
         fit(ui, &about, w * 0.2, SMALL);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if !s.root.is_empty() {
-                let (r, _) = ui.allocate_exact_size(vec2(122.0, 33.0), Sense::hover());
-                ui.painter().rect_filled(r, 6.0, RAIL);
+                let (r, _) = ui.allocate_exact_size(vec2(124.0, 38.0), Sense::hover());
+                outline(ui, r, 1.0, EDGE);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(3.0)).layout(Layout::left_to_right(Align::Center)), |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     let kind = |yes: bool| if yes { Btn::On } else { Btn::Quiet };
@@ -387,6 +404,8 @@ fn strip(ui: &mut Ui, s: &mut State) {
 
 fn body(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     let start = |ui: &mut Ui, title: &str, text: &str, button: &str| {
+        let r = ui.clip_rect().shrink(10.0);
+        halftone(ui, Rect::from_min_max(r.center(), r.max), CHOSEN);
         ui.add_space(40.0);
         ui.set_max_width(520.0);
         ui.spacing_mut().item_spacing.y = 14.0;
@@ -466,16 +485,28 @@ fn voice(l: &Line) -> Color32 {
     }
 }
 
+/// The words of a line as they will be lettered. A note, and a line with no name yet, stays plain.
+fn words_of(ui: &mut Ui, l: &Line, look: Look) {
+    if l.text.is_empty() {
+    } else if l.is_sound() {
+        sound(ui, &l.text, look.size(look.size + 4.0, look.lh + 1.0));
+    } else if l.is_speech() || l.is_caption() {
+        balloon(ui, &l.text, look, l.is_speech());
+    } else {
+        para(ui, &l.text, look.of(MUTED));
+    }
+}
+
 fn lines_view(ui: &mut Ui, lines: &[Line]) {
     for l in lines {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             cell(ui, 118.0, |ui| {
                 // The two fonts stand at different heights in a row.
-                ui.add_space(if l.is_sound() { 0.0 } else { 2.0 });
+                ui.add_space(4.0);
                 fit(ui, &l.speaker(), 112.0, PLAIN.size(15.0, 21.0).head().of(voice(l)));
             });
-            para(ui, &l.text, if l.is_sound() { PLAIN.size(17.0, 21.0).head().of(MAGENTA) } else { PLAIN });
+            words_of(ui, l, PLAIN);
         });
     }
 }
@@ -483,14 +514,18 @@ fn lines_view(ui: &mut Ui, lines: &[Line]) {
 /// One beat or panel: its number, then what it holds.
 fn entry(ui: &mut Ui, id: &str, label: &str, number: &str, on: bool, add: impl FnOnce(&mut Ui)) -> bool {
     let (fill, over) = if on { (RAISED, RAISED) } else { (NONE, hex(0x15161B)) };
-    block(ui, id, label, fill, over, pad(12, 12, 11, 12), |ui| {
+    let out = block(ui, id, label, fill, over, pad(12, 12, 11, 12), |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            cell(ui, 58.0, |ui| para(ui, number, HEADING.size(23.0, 27.0).of(if on { YELLOW } else { DIM })));
+            cell(ui, 58.0, |ui| if on { caption(ui, number, HEADING.size(19.0, 22.0)) } else { para(ui, number, HEADING.size(23.0, 27.0).of(DIM)) });
             ui.vertical(add);
         });
-    })
-    .clicked()
+    });
+    // The one being worked on is a panel.
+    if on {
+        outline(ui, out.rect, 2.0, PAPER);
+    }
+    out.clicked()
 }
 
 const SAY: &str = "NAME: what they say.  SFX: a sound";
@@ -925,7 +960,7 @@ fn board_side(ui: &mut Ui, s: &mut State) {
                     EDGE
                 },
             );
-            ui.painter().rect(r, 4.0, hex(hex_color(color).unwrap_or(0)), edge, egui::StrokeKind::Inside);
+            ui.painter().rect(r, 0.0, hex(hex_color(color).unwrap_or(0)), edge, egui::StrokeKind::Inside);
             if out.clicked() {
                 s.change_script("", |x| x.pages[i].gutter = color.into());
             }
@@ -957,7 +992,7 @@ fn board_line(ui: &mut Ui, s: &mut State, q: &crate::core::Panel, k: usize, l: &
         }
         return;
     }
-    Frame::new().fill(CHOSEN).corner_radius(4.0).inner_margin(8.0).show(ui, |ui| {
+    Frame::new().fill(CHOSEN).inner_margin(8.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         edit_box(ui, s, Spot { name: "line.who", id: q.id.clone(), n: k }, who, true, "WHO");
         edit_box(ui, s, Spot { name: "line.text", id: q.id.clone(), n: k }, words, true, "What they say");
@@ -1042,7 +1077,7 @@ fn designs(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     }
     ui.add_space(10.0);
     let Some(d) = s.any_design(&s.design).cloned() else {
-        para(ui, "Every sound and balloon has the usual look. Make a design here, or finish a panel in Boards and press Design for this scene.", PLAIN.of(MUTED));
+        empty(ui, "Every sound and balloon has the usual look. Make a design here, or finish a panel in Boards and press Design for this scene.");
         return;
     };
     let wide = ui.available_width();
@@ -1069,7 +1104,7 @@ fn designs(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     } else {
         let size = vec2(wide.min(640.0), 300.0);
         let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-        if let Some(tex) = shots.design(ui.ctx(), &fonts, &d, &sample(s, &d), size) {
+        if let Some(tex) = shots.design(ui.ctx(), &fonts, &d, &sample(s, &d), size, CARD) {
             picture(ui, &tex, r);
         }
         para(
@@ -1100,7 +1135,7 @@ fn designs(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
                 out.widget_info(|| WidgetInfo::selected(Role::Button, true, me, &x.name));
                 let card = Rect::from_min_size(r.min, size);
                 if ui.is_rect_visible(r)
-                    && let Some(tex) = shots.design(ui.ctx(), &fonts, &x, &sample(s, &x), size)
+                    && let Some(tex) = shots.design(ui.ctx(), &fonts, &x, &sample(s, &x), size, CARD)
                 {
                     picture(ui, &tex, card);
                 }
@@ -1119,7 +1154,62 @@ fn designs(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     }
 }
 
-fn design_side(ui: &mut Ui, s: &mut State) {
+/// Choices that each show themselves: a name drawn in its own font, shape or effect.
+fn tiles(ui: &mut Ui, shots: &mut Shots, fonts: &Fonts, kind: &str, what: &'static str, list: &[&'static str], now: &str) -> Option<(&'static str, String)> {
+    const GAP: f32 = 6.0;
+    let mut out = None;
+    let sound = kind == "sound";
+    let per = if what == "shape" && sound { 4 } else { 3 };
+    // A balloon would leave its letters too small to judge, so a font is always shown as a sound.
+    let (kind, sound) = if what == "font" { ("sound", true) } else { (kind, sound) };
+    let size = vec2((ui.available_width() - GAP * (per - 1) as f32) / per as f32, 44.0);
+    for row in list.chunks(per) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for name in row {
+                let (r, hit) = ui.allocate_exact_size(size, Sense::click());
+                let (me, label) = (*name == now, name[..1].to_uppercase() + &name[1..]);
+                hit.widget_info(|| WidgetInfo::selected(Role::Button, true, me, &label));
+                // An effect reaches far past its letters and a balloon has room around it, so only the middle is shown.
+                let zoom = if what == "effect" && *name != "none" || !sound { 1.4 } else { 1.0 };
+                let mut d = Design::new(&format!("tile {kind} {what} {name}"), kind, "");
+                (d.letters, d.edge, d.width) = if sound { ("#e9e6df".into(), "#111216".into(), 4) } else { (String::new(), String::new(), d.width) };
+                match what {
+                    "font" => d.font = name.to_string(),
+                    "shape" => d.shape = name.to_string(),
+                    _ if *name != "none" => (d.effect, d.power) = (name.to_string(), 120),
+                    _ => {}
+                }
+                let text = if sound { name.to_uppercase() } else { label };
+                match shots.design(ui.ctx(), fonts, &d, &text, size * zoom, TILE) {
+                    Some(tex) => drop(ui.painter().image(tex.id(), r, Rect::from_center_size(pos2(0.5, 0.5), Vec2::splat(1.0 / zoom)), Color32::WHITE)),
+                    None => drop(ui.painter().rect_filled(r, 0.0, CONTROL)),
+                }
+                if me || hit.has_focus() || hit.hovered() {
+                    outline(
+                        ui,
+                        r,
+                        2.0,
+                        if hit.has_focus() {
+                            CYAN
+                        } else if me {
+                            YELLOW
+                        } else {
+                            MUTED
+                        },
+                    );
+                }
+                if hit.clicked() {
+                    out = Some((what, name.to_string()));
+                }
+            }
+        });
+    }
+    out
+}
+
+fn design_side(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
+    let Some(fonts) = s.fonts.clone() else { return };
     let Some(d) = s.any_design(&s.design).cloned() else { return };
     let studio = s.script.design(&d.id).is_none();
     para(ui, if studio { "Studio design" } else { "This script's own design" }, LABEL);
@@ -1134,20 +1224,13 @@ fn design_side(ui: &mut Ui, s: &mut State) {
     }
     let Some(d) = s.any_design(&s.design).cloned() else { return };
     let mut picked: Option<(&str, String)> = None;
-    let words = |list: &[&'static str], now: &str| -> Vec<(String, Btn, String)> { list.iter().map(|x| (x[..1].to_uppercase() + &x[1..], on(*x == now), x.to_string())).collect() };
     para(ui, "Shape", LABEL);
-    if let Some(x) = flow(ui, &words(d.shapes(), &d.shape)) {
-        picked = Some(("shape", x));
-    }
+    picked = tiles(ui, shots, &fonts, &d.kind, "shape", d.shapes(), &d.shape).or(picked);
     para(ui, "Letters", LABEL);
-    if let Some(x) = flow(ui, &words(&FONTS, &d.font)) {
-        picked = Some(("font", x));
-    }
+    picked = tiles(ui, shots, &fonts, &d.kind, "font", &FONTS, &d.font).or(picked);
     if d.is_sound() {
         para(ui, "Effect", LABEL);
-        if let Some(x) = flow(ui, &words(&EFFECTS, if d.effect.is_empty() { "none" } else { &d.effect })) {
-            picked = Some(("effect", x));
-        }
+        picked = tiles(ui, shots, &fonts, &d.kind, "effect", &EFFECTS, if d.effect.is_empty() { "none" } else { &d.effect }).or(picked);
     }
     para(ui, "Colours", LABEL);
     let parts: &[(&str, &str)] = if d.is_sound() {
@@ -1274,7 +1357,7 @@ fn read(ui: &mut Ui, s: &mut State) {
                             ui.add_space(2.0);
                             fit(ui, &l.speaker(), 144.0, PLAIN.size(16.0, 24.0).head().of(voice(l)));
                         });
-                        para(ui, &l.text, PLAIN.size(16.0, 24.0));
+                        words_of(ui, l, PLAIN.size(16.0, 24.0));
                     });
                 });
                 if out.clicked() {
@@ -1298,7 +1381,7 @@ fn read(ui: &mut Ui, s: &mut State) {
 fn remarks(ui: &mut Ui, s: &mut State) {
     let shown: Vec<Remark> = s.script.remarks.iter().filter(|r| !r.done || s.on.contains(&Switch::Done)).cloned().collect();
     if shown.is_empty() {
-        para(ui, "No open notes. Select a panel in Script or Boards and press Add note.", PLAIN.of(MUTED));
+        empty(ui, "No open notes. Select a panel in Script or Boards and press Add note.");
     }
     for r in shown {
         let at = if let Some(q) = s.script.panel_index(&r.on) {
@@ -1309,7 +1392,7 @@ fn remarks(ui: &mut Ui, s: &mut State) {
             "Something that is gone".into()
         };
         ui.push_id(&r.id, |ui| {
-            Frame::new().fill(RAISED).corner_radius(4.0).inner_margin(12.0).show(ui, |ui| {
+            Frame::new().fill(RAISED).inner_margin(12.0).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if btn(ui, &at, Btn::Plain) {
                         s.jump(&s.script_file.key.clone(), &r.on);
@@ -1343,10 +1426,9 @@ fn remarks_side(ui: &mut Ui, s: &mut State) {
 
 fn compare(ui: &mut Ui, s: &mut State) {
     if s.compared == 0 {
-        para(
+        empty(
             ui,
             if s.versions.is_empty() { "No versions yet. Saving one keeps the script exactly as it is now, for good." } else { "Choose a version to see what changed since then." },
-            PLAIN.of(MUTED),
         );
         return;
     }
@@ -1409,7 +1491,7 @@ fn compare_side(ui: &mut Ui, s: &mut State) {
 
 fn cast(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     if s.sheet_file.key.is_empty() {
-        para(ui, if s.cast.is_empty() { "No characters yet." } else { "Choose a character on the right." }, PLAIN.of(MUTED));
+        empty(ui, if s.cast.is_empty() { "No characters yet. Press New on the right to make the first." } else { "Choose a character on the right." });
         return;
     }
     edit_box(ui, s, spot("sheet.name", ""), HEADING.size(28.0, 34.0), false, "Name");
@@ -1474,7 +1556,7 @@ fn photos(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
                     match tex {
                         Some(t) => picture(ui, &t, r),
                         None => {
-                            ui.painter().rect_filled(r, 4.0, RAISED);
+                            ui.painter().rect_filled(r, 0.0, RAISED);
                             ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Opening", egui::FontId::new(12.0, Font::Talk.family()), MUTED);
                         }
                     }
@@ -1637,11 +1719,11 @@ fn settings(ui: &mut Ui, s: &mut State) {
 // ---- small questions ----
 
 fn ask(ctx: &egui::Context, s: &mut State) {
-    let card = Frame::new().fill(SIDE).corner_radius(8.0).stroke(egui::Stroke::new(1.0, EDGE)).inner_margin(24.0);
+    let card = Frame::new().fill(SIDE).stroke(egui::Stroke::new(2.0, PAPER)).inner_margin(24.0);
     egui::Modal::new(egui::Id::unique("ask")).frame(card).backdrop_color(Color32::from_black_alpha(153)).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.spacing_mut().item_spacing.y = 12.0;
-        let title = HEADING.size(24.0, 30.0);
+        let title = HEADING.size(22.0, 26.0);
         let mut close = false;
         match s.ask.clone() {
             None => {}
@@ -1651,7 +1733,7 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                     New::Script => ("New script", "Made from the beats: one panel each, five to a page. After that the two are separate."),
                     New::Sheet => ("New character", "Start empty, or load a character sheet in Markdown."),
                 };
-                para(ui, name, title);
+                caption(ui, name, title);
                 edit_box(ui, s, spot("new", ""), PLAIN.size(16.0, 24.0), true, "Name");
                 let file = s.value(&spot("file", ""));
                 para(ui, &if file.is_empty() { empty.into() } else { format!("From {file}") }, SMALL);
@@ -1669,7 +1751,7 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                 }
             }
             Some(Ask::Restore(b)) => {
-                para(ui, "Go back to this backup?", title);
+                caption(ui, "Go back to this backup?", title);
                 para(ui, &format!("{} returns to how it was {}. How it is now is backed up first.", s.story.name, ago(&b, now())), PLAIN.of(SOFT));
                 match flow(ui, &[("Go back", Btn::Main, true), ("Cancel", Btn::Quiet, false)]) {
                     Some(true) => s.todo.push(Job::RestoreBackup(b)),
@@ -1678,7 +1760,7 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                 }
             }
             Some(Ask::Export) => {
-                para(ui, "Export", title);
+                caption(ui, "Export", title);
                 let all: &[(&str, Btn, &'static str)] = match s.screen {
                     Screen::Beats => &[("Markdown", Btn::Plain, "md"), ("PDF", Btn::Plain, "pdf")],
                     Screen::Cast => &[("Markdown", Btn::Plain, "md")],

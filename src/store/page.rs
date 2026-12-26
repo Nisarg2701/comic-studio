@@ -278,8 +278,9 @@ impl Canvas {
             at.flat_map(|(s, c)| turned(&word, mid, 0.0, (width * c + from, width * s + from))).collect()
         };
         if let Some(c) = d.color("spark").filter(|_| d.effect == "glow") {
-            for i in (1..=7).rev() {
-                self.shade(&copies(12, d.width as f64 * k + i as f64 * l.size * 0.045 * d.power as f64 / 100.0 * k, 0.0), 0.22, |_| c);
+            // Many faint rings of many copies: fewer leave steps that show on dark art.
+            for i in (1..=14).rev() {
+                self.shade(&copies(32, d.width as f64 * k + i as f64 * l.size * 0.0225 * d.power as f64 / 100.0 * k, 0.0), 0.117, |_| c);
             }
         }
         self.layers(&layers, Part::Behind, edge, k);
@@ -423,8 +424,8 @@ pub fn page_image(root: &str, s: &Script, i: usize, fonts: &Fonts) -> RgbaImage 
 }
 
 /// A design on a plain card, `w` by `h` pixels.
-pub fn draw_design(d: &Design, text: &str, fonts: &Fonts, w: usize, h: usize) -> Canvas {
-    let mut c = Canvas::new(w, h, 0x9A9CA5);
+pub fn draw_design(d: &Design, text: &str, fonts: &Fonts, w: usize, h: usize, ground: u32) -> Canvas {
+    let mut c = Canvas::new(w, h, ground);
     let line = Line { place: Some(Place::at(500, 500)), design: d.id.clone(), ..Line::new(if d.is_sound() { "SFX" } else { "A" }, "", text) };
     let page = Cell { x: 0.0, y: 0.0, w: PAGE_W, h: PAGE_H };
     let mut ls = letters(&[line], page, std::slice::from_ref(d), &|t, f| fonts.width(t, f));

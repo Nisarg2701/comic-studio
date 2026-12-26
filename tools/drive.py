@@ -143,6 +143,7 @@ def main():
             press(vk, mods)
         elif op == "wheel":
             x, y, n = v.split(",")
+            u.PostMessageW(h, 0x200, 0, pt(x, y))  # the wheel turns what is under the mouse
             r = W.POINT(int(float(x) * sc), int(float(y) * sc))
             u.ClientToScreen(W.HWND(h), C.byref(r))
             u.PostMessageW(h, 0x20A, (int(float(n) * 120) & 0xFFFF) << 16, (r.y & 0xFFFF) << 16 | r.x & 0xFFFF)

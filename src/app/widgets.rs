@@ -1,4 +1,5 @@
-//! The look: press black, real paper, and process inks that each mean one thing.
+//! The look: a comic page in the making. Square panels with gutters between them, press black, real paper,
+//! and process inks that each mean one thing: cyan is speech, magenta is sound, yellow is where you are.
 
 use super::state::*;
 use eframe::egui;
@@ -125,9 +126,9 @@ pub fn on(yes: bool) -> Btn {
 
 pub fn btn(ui: &mut Ui, label: &str, kind: Btn) -> bool {
     let look = Look {
-        size: 13.0,
-        lh: 17.0,
-        font: if kind == Btn::Main { Font::Bold } else { Font::Talk },
+        size: 15.0,
+        lh: 18.0,
+        font: Font::Head,
         color: if kind == Btn::Main {
             GROUND
         } else if kind == Btn::Quiet {
@@ -139,7 +140,7 @@ pub fn btn(ui: &mut Ui, label: &str, kind: Btn) -> bool {
     let mut job = look.job(label, (ui.max_rect().width() - 20.0).max(60.0));
     job.wrap.max_rows = 1;
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let (r, out) = ui.allocate_exact_size(g.size() + vec2(20.0, 10.0), Sense::click());
+    let (r, out) = ui.allocate_exact_size(g.size() + vec2(20.0, 14.0), Sense::click());
     out.widget_info(|| WidgetInfo::selected(Role::Button, true, kind == Btn::On, label));
     let (rest, over, down) = match kind {
         Btn::Main => (YELLOW, hex(0xFFE05E), hex(0xE8BD10)),
@@ -161,9 +162,133 @@ pub fn btn(ui: &mut Ui, label: &str, kind: Btn) -> bool {
     } else {
         Stroke::NONE
     };
-    ui.painter().rect(r, 4.0, fill, edge, StrokeKind::Inside);
-    ui.painter().galley(r.min + vec2(10.0, 5.0), g, look.color);
+    // The main button is printed a little out of register, and pressing it brings the inks together.
+    let slip = if kind == Btn::Main && !out.is_pointer_button_down_on() { 2.0 } else { 0.0 };
+    if slip > 0.0 {
+        ui.painter().rect_filled(r.translate(vec2(slip, slip)), 0.0, MAGENTA);
+    }
+    let r = r.translate(vec2(-slip / 2.0, -slip / 2.0));
+    ui.painter().rect(r, 0.0, fill, edge, StrokeKind::Inside);
+    ui.painter().galley(r.min + vec2(10.0, 8.0), g, look.color);
     out.clicked()
+}
+
+/// A caption box: ink on yellow, as wide as its words.
+pub fn caption(ui: &mut Ui, text: &str, look: Look) {
+    let g = ui.fonts_mut(|f| f.layout_job(look.head().of(GROUND).job(text, ui.available_width() - 16.0)));
+    let (r, out) = ui.allocate_exact_size(g.size() + vec2(16.0, 6.0), Sense::hover());
+    out.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    ui.painter().rect_filled(r, 0.0, YELLOW);
+    ui.painter().galley(r.min + vec2(8.0, 4.0), g, GROUND);
+}
+
+/// Words lettered as they would be on a page: speech in a balloon with its tail toward the speaker, a caption in a box.
+pub fn balloon(ui: &mut Ui, text: &str, look: Look, tail: bool) {
+    let g = ui.fonts_mut(|f| f.layout_job(look.of(GROUND).job(text, ui.available_width() - 36.0)));
+    let (r, out) = ui.allocate_exact_size(g.size() + vec2(36.0, 8.0), Sense::hover());
+    out.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    let body = Rect::from_min_max(r.min + vec2(10.0, 0.0), r.max);
+    ui.painter().rect_filled(body, if tail { 14.0 } else { 0.0 }, PAPER);
+    if tail {
+        let y = r.min.y + 4.0 + look.lh / 2.0;
+        ui.painter().add(egui::Shape::convex_polygon(vec![pos2(r.min.x, y + 3.0), pos2(body.min.x + 5.0, y - 5.0), pos2(body.min.x + 5.0, y + 5.0)], PAPER, Stroke::NONE));
+    }
+    ui.painter().galley(body.min + vec2(13.0, 4.0), g, GROUND);
+}
+
+/// A sound, lettered on a slant.
+pub fn sound(ui: &mut Ui, text: &str, look: Look) {
+    let g = ui.fonts_mut(|f| f.layout_job(look.head().of(MAGENTA).job(text, ui.available_width() - 10.0)));
+    let (r, out) = ui.allocate_exact_size(g.size() + vec2(10.0, 8.0), Sense::hover());
+    out.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    // A long sound would climb out of its row.
+    let turn = -(4.0 / g.size().x.max(1.0)).min(0.05);
+    ui.painter().add(egui::epaint::TextShape::new(r.min + vec2(10.0, 6.0), g, MAGENTA).with_angle(turn));
+}
+
+/// Printer's dots that grow toward the lower right corner of `r`.
+pub fn halftone(ui: &Ui, r: Rect, color: Color32) {
+    let step = 9.0;
+    let (nx, ny) = ((r.width() / step) as usize, (r.height() / step) as usize);
+    for y in 0..ny {
+        for x in 0..nx {
+            let part = (x as f32 / nx as f32 + y as f32 / ny as f32 - 0.9) / 1.1;
+            if part > 0.05 {
+                let shift = if y % 2 == 0 { 0.0 } else { step / 2.0 };
+                ui.painter().circle_filled(r.min + vec2(x as f32 * step + shift + 2.0, y as f32 * step + 5.0), part * step * 0.55, color);
+            }
+        }
+    }
+}
+
+/// A panel with nothing in it yet but a balloon that says what to do.
+pub fn empty(ui: &mut Ui, text: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width().min(560.0), 210.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, SIDE);
+    halftone(ui, r.shrink(4.0), CHOSEN);
+    outline(ui, r, 2.0, PAPER);
+    let mut inside = ui.new_child(UiBuilder::new().max_rect(r.shrink2(vec2(26.0, 34.0))));
+    balloon(&mut inside, text, PLAIN.size(15.0, 22.0), true);
+}
+
+/// The small drawing before a screen's name, 16 by 16.
+pub fn glyph(ui: &mut Ui, name: &str, color: Color32) {
+    let (r, _) = ui.allocate_exact_size(vec2(16.0, 21.0), Sense::hover());
+    let o = pos2(r.min.x, r.center().y - 9.5);
+    let p = ui.painter();
+    let at = |x: f32, y: f32| o + vec2(x, y);
+    let full = |x, y, w, h| p.rect_filled(Rect::from_min_size(at(x, y), vec2(w, h)), 0.0, color);
+    let pen = Stroke::new(1.6, color);
+    let line = |a: (f32, f32), b: (f32, f32)| p.line_segment([at(a.0, a.1), at(b.0, b.1)], pen);
+    let frame = |x, y, w, h| p.rect_stroke(Rect::from_min_size(at(x, y), vec2(w, h)), 0.0, pen, StrokeKind::Inside);
+    match name {
+        "Beats" => [5.0, 12.0, 8.0, 14.0].iter().enumerate().for_each(|(i, h)| {
+            full(i as f32 * 4.2, 15.0 - h, 3.0, *h);
+        }),
+        "Boards" => {
+            full(1.0, 1.0, 14.0, 6.0);
+            full(1.0, 9.0, 6.0, 6.0);
+            full(9.0, 9.0, 6.0, 6.0);
+        }
+        "Table read" => {
+            p.rect_stroke(Rect::from_min_size(at(1.0, 2.0), vec2(14.0, 9.0)), 4.0, pen, StrokeKind::Inside);
+            line((4.0, 10.5), (3.0, 15.0));
+            line((3.0, 15.0), (8.0, 10.5));
+        }
+        "Notes" => {
+            frame(1.0, 1.0, 14.0, 14.0);
+            full(7.0, 4.0, 2.0, 5.0);
+            full(7.0, 10.5, 2.0, 2.0);
+        }
+        "Versions" => {
+            frame(1.0, 4.0, 10.0, 11.0);
+            line((4.0, 1.8), (14.2, 1.8));
+            line((14.2, 1.0), (14.2, 12.0));
+        }
+        "Characters" => {
+            p.circle_stroke(at(8.0, 5.0), 3.4, pen);
+            p.add(egui::Shape::line(vec![at(1.5, 15.0), at(3.5, 11.0), at(12.5, 11.0), at(14.5, 15.0)], pen));
+        }
+        "Designs" => {
+            let star = (0..16).map(|i| egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 16.0) * if i % 2 == 0 { 7.6 } else { 4.4 });
+            p.add(egui::Shape::closed_line(star.map(|v| at(8.0, 8.0) + v).collect(), pen));
+        }
+        "Find" => {
+            p.circle_stroke(at(6.5, 6.5), 4.8, pen);
+            line((10.0, 10.0), (15.0, 15.0));
+        }
+        "Settings" => [(3.5, 11.0), (8.0, 5.0), (12.5, 9.0)].iter().for_each(|(y, x)| {
+            line((1.0, *y), (15.0, *y));
+            p.circle_filled(at(*x, *y), 2.4, color);
+        }),
+        // A page of script.
+        _ => {
+            frame(2.0, 1.0, 12.0, 14.0);
+            [4.5, 7.5, 10.5].iter().for_each(|y| {
+                line((5.0, *y), (11.0, *y));
+            });
+        }
+    }
 }
 
 /// Buttons in rows no wider than the space there is. Gives back what the pressed one stands for.
@@ -186,7 +311,7 @@ pub fn block(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, label: &st
     let out = ui.scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
         let r = ui.response();
         let edge = if r.has_focus() { Stroke::new(1.0, CYAN) } else { Stroke::NONE };
-        Frame::new().fill(if r.contains_pointer() { over } else { fill }).stroke(edge).corner_radius(4.0).inner_margin(pad).show(ui, |ui| {
+        Frame::new().fill(if r.contains_pointer() { over } else { fill }).stroke(edge).inner_margin(pad).show(ui, |ui| {
             ui.set_width(w - pad.leftf() - pad.rightf() - 2.0 * edge.width);
             add(ui);
         });
@@ -207,7 +332,7 @@ pub fn edit_box(ui: &mut Ui, s: &mut State, p: Spot, look: Look, boxed: bool, hi
     let mut text = if mine { s.ed.text.clone() } else { s.value(&p) };
     let mut frame = Frame::new();
     if boxed || typing {
-        frame = frame.fill(GROUND).stroke(Stroke::new(1.0, if typing { YELLOW } else { EDGE })).corner_radius(4.0).inner_margin(Margin::symmetric(9, 6));
+        frame = frame.fill(GROUND).stroke(Stroke::new(1.0, if typing { YELLOW } else { EDGE })).inner_margin(Margin::symmetric(9, 6));
     }
     let mut lay = |ui: &Ui, t: &dyn egui::TextBuffer, w: f32| -> Arc<egui::Galley> { ui.fonts_mut(|f| f.layout_job(look.job(t.as_str(), w))) };
     let ghost = RichText::new(hint).font(FontId::new(look.size, look.font.family())).color(DIM).line_height(Some(look.lh));
@@ -370,5 +495,8 @@ pub fn set_style(ctx: &egui::Context) {
         v.selection.stroke = Stroke::new(1.0, INK);
         v.text_cursor.stroke = Stroke::new(2.0, YELLOW);
         v.override_text_color = None;
+        for x in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+            x.corner_radius = CornerRadius::ZERO;
+        }
     });
 }

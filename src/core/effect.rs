@@ -135,13 +135,14 @@ pub fn effect(l: &Letter, d: &Design, measure: Measure) -> Vec<Layer> {
             vec![back(bolts(1.0), color, edge), back(bolts(0.4), light(0.85), 0.0)]
         }
         "crack" => {
-            let lines = rays(11, 2.0).into_iter().map(|(i, a, b)| taper(&jag(a, b, i), |t| h * 0.24 * (1.0 - t)));
+            // A pale rim, or a dark crack is lost on a night sky.
+            let lines = |rim: f64| rays(11, 2.0).into_iter().map(|(i, a, b)| taper(&jag(a, b, i), |t| h * (0.24 * (1.0 - t) + rim))).collect::<Vec<_>>();
             let shard = |(i, _, b): (usize, Pt, Pt)| {
                 let r = h * 0.2 * (1.3 + noise(i + 5)) * p.sqrt();
                 let at = |j: usize| (j as f64 * TAU / 3.0 + i as f64, r * (1.0 + 0.5 * noise(i * 3 + j)));
                 (0..3).map(at).map(|(a, r)| (b.0 * 1.04 + r * a.cos(), b.1 * 1.04 + r * a.sin())).collect()
             };
-            vec![back(lines.collect(), d.color("edge").unwrap_or(0), 0.0), back(rays(8, 1.7).into_iter().map(shard).collect(), color, edge)]
+            vec![back(lines(0.09), color, 0.0), back(lines(0.0), d.color("edge").unwrap_or(0), 0.0), back(rays(8, 1.7).into_iter().map(shard).collect(), color, edge)]
         }
         "smoke" => {
             let puffs = |small: f64, up: f64| -> Vec<Vec<Pt>> {
