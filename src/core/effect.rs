@@ -84,7 +84,7 @@ pub fn effect(l: &Letter, d: &Design, measure: Measure) -> Vec<Layer> {
     let light = |t: f64| mix(color, 0xFFFFFF, t);
     let back = |loops: Vec<Vec<Pt>>, color: u32, edge: f64| Layer { part: Part::Behind, loops, color, edge };
     let letters: Vec<(usize, &Mark, f64)> =
-        l.marks.iter().enumerate().filter(|(_, m)| m.ch.is_alphanumeric()).map(|(i, m)| (i, m, measure(&m.ch.to_string(), d.face()) * m.size)).collect();
+        l.marks.iter().enumerate().filter(|(_, m)| m.ch.chars().any(char::is_alphanumeric)).map(|(i, m)| (i, m, measure(&m.ch, d.face()) * m.size)).collect();
     // `n` rays from inside the word to `far` outside it.
     let rays = |n: usize, far: f64| -> Vec<(usize, Pt, Pt)> {
         let from = along(&ellipse(0.0, 0.0, rx * 0.8, ry * 0.55), n);

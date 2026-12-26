@@ -565,11 +565,13 @@ version = "0.2.0"
 dependencies = [
  "blake3",
  "eframe",
+ "harfrust",
  "image",
  "rfd",
  "serde",
  "serde_json",
  "ttf-parser",
+ "unicode-segmentation",
 ]
 
 [[package]]

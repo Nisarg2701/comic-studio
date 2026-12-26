@@ -468,7 +468,9 @@ pub fn window_fonts() -> egui::FontDefinitions {
     if !add("mono", &format!("{dir}/CascadiaMono.ttf"), &[]) {
         add("mono", &format!("{dir}/consola.ttf"), &[]);
     }
-    add("hindi", &format!("{dir}/Nirmala.ttc"), &[]);
+    if !add("hindi", &format!("{dir}/Nirmala.ttc"), &[]) {
+        add("hindi", &format!("{dir}/Nirmala.ttf"), &[]);
+    }
     add("signs", &format!("{dir}/seguisym.ttf"), &[]);
     if out.font_data.is_empty() {
         let mut add_spare = |bytes| out.font_data.insert("talk".into(), Arc::new(egui::FontData::from_owned(bytes)));

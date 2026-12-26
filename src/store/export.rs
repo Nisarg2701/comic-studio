@@ -66,7 +66,7 @@ pub fn export_doc(root: &str, doc: &str, format: &str, out: &str, version: Optio
     } else if !doc.contains('/') {
         match format {
             "md" => story_to_md(&load_story(root, doc)?).into_bytes(),
-            "pdf" => pdf_story(&load_story(root, doc)?),
+            "pdf" => pdf_story(&load_story(root, doc)?, app_fonts().ok()),
             _ => return refuse("a storyboard is exported as md, pdf or json"),
         }
     } else {
@@ -77,7 +77,7 @@ pub fn export_doc(root: &str, doc: &str, format: &str, out: &str, version: Optio
         let numbers = number_map(&load_story(root, &s.story)?);
         match format {
             "md" => script_to_md(&s, &numbers).into_bytes(),
-            "pdf" => pdf_script(&s, &numbers),
+            "pdf" => pdf_script(&s, &numbers, app_fonts().ok()),
             "pages" | "png" | "print" => return export_pages(root, &s, format, out, page, gate),
             _ => return refuse("a script is exported as md, pdf, pages, png, print or json"),
         }
@@ -95,7 +95,7 @@ fn export_pages(root: &str, s: &Script, format: &str, out: &str, page: &str, gat
         let i = s.find_page(page)?;
         i..i + 1
     };
-    let mut pdf = Pdf::new("");
+    let mut pdf = Pdf::new("", None);
     let mut last = out.to_string();
     for i in which {
         let p = page_image(root, s, i, &fonts);

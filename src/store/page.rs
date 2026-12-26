@@ -5,6 +5,7 @@ use super::*;
 use image::imageops::{self, FilterType};
 use image::{ImageFormat, ImageReader, RgbaImage};
 use std::collections::HashMap;
+use unicode_segmentation::UnicodeSegmentation;
 
 // ---- pictures ----
 
@@ -83,8 +84,8 @@ pub fn jpeg(p: &RgbaImage, quality: u8) -> Vec<u8> {
 
 // ---- fonts ----
 
-/// The lettering font ships beside the app. The others are Windows and Office fonts; each names what stands in for
-/// it where it is missing, and the lettering font stands in for both.
+/// The lettering font and Bangers ship beside the app. The others are Windows and Office fonts; each names what stands
+/// in for it where it is missing, and the lettering font stands in for both. The Indian scripts come from Windows too.
 pub fn load_fonts(dir: &str, windows: &str) -> Res<Fonts> {
     // In the order of `Face`, after `Talk`.
     const FILES: [[&str; 2]; 13] = [
@@ -105,7 +106,10 @@ pub fn load_fonts(dir: &str, windows: &str) -> Res<Fonts> {
     let open = |path: String| read_file(&path, MAX_MEDIA).ok().and_then(Ttf::open);
     let Some(talk) = open(format!("{dir}/ComicNeue-Bold.ttf")) else { return refuse(format!("the lettering font is missing: {dir}/ComicNeue-Bold.ttf")) };
     let more = FILES.iter().map(|two| two.iter().filter(|n| !n.is_empty()).find_map(|n| open(format!("{windows}/{n}"))).unwrap_or(talk.clone()));
-    Ok(Fonts(std::iter::once(talk.clone()).chain(more).collect()))
+    let bangers = open(format!("{dir}/Bangers-Regular.ttf")).unwrap_or(talk.clone());
+    // The bold one: second in the collection, or a file of its own on an older Windows.
+    let spare = [("Nirmala.ttc", 1), ("NirmalaB.ttf", 0)].iter().find_map(|(n, i)| Spare::open(read_file(&format!("{windows}/{n}"), MAX_MEDIA).ok()?, *i));
+    Ok(Fonts(std::iter::once(talk.clone()).chain(more).chain([bangers]).map(|f| f.with(&spare)).collect()))
 }
 
 // ---- drawing ----
@@ -183,12 +187,11 @@ impl Canvas {
     fn hum(&mut self, l: &Letter, f: &Ttf, k: f64) {
         let (s, r) = (l.size * k, 420.0 * k);
         let mut at = -(l.rx - 10.0) * k;
-        for ch in l.rows[0].chars() {
-            let one = ch.to_string();
-            let w = f.width(&one) * s;
+        for one in l.rows[0].graphemes(true) {
+            let w = f.width(one) * s;
             let a = (at + w / 2.0) / r;
             let (x, y) = (l.x * k + r * a.sin(), l.y * k - r + r * a.cos());
-            self.edged(&f.shapes(&one, x - w / 2.0, y + s * 0.36, s), (x, y), -a, 3.0 * k);
+            self.edged(&f.shapes(one, x - w / 2.0, y + s * 0.36, s), (x, y), -a, 3.0 * k);
             at += w + s * 0.14;
         }
     }
@@ -249,8 +252,7 @@ impl Canvas {
         let mut word: Vec<Vec<Pt>> = vec![];
         for m in &l.marks {
             let (x, y, s) = ((l.x + m.x) * k, (l.y + m.y) * k, m.size * k);
-            let one = m.ch.to_string();
-            let mut shape = f.shapes(&one, x - f.width(&one) * s / 2.0, y + s * 0.36, s);
+            let mut shape = f.shapes(&m.ch, x - f.width(&m.ch) * s / 2.0, y + s * 0.36, s);
             shape.iter_mut().flatten().for_each(|p| p.1 = y + (p.1 - y) * d.tall as f64 / 100.0);
             word.extend(turned(&shape, (x, y), m.turn, (0.0, 0.0)));
         }

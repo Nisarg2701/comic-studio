@@ -2,6 +2,7 @@
 //! author's own reader's, so a page looks the same in both. All lengths are in page units.
 
 use super::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const PAGE_W: f64 = 1911.0;
 pub const PAGE_H: f64 = 2560.0;
@@ -34,6 +35,7 @@ pub enum Face {
     Stencil,
     Digital,
     Ancient,
+    Bangers,
 }
 
 /// Gives the width of a text at size 1.
@@ -159,7 +161,7 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         if l.is_sound() {
             let hum = text != text.to_uppercase();
             let size = if hum { 60.0 } else { 104.0 } * sc;
-            let w = measure(&text, Face::Sound) * size + if hum { size * 0.14 * text.len() as f64 } else { 0.0 };
+            let w = measure(&text, Face::Sound) * size + if hum { size * 0.14 * text.graphemes(true).count() as f64 } else { 0.0 };
             let kind = if hum { LetterKind::Hum } else { LetterKind::Sound };
             out.push(Letter { kind, rx: w / 2.0 + 10.0, ry: size * 0.6, size, lead: size, rows: vec![text], ..base });
             continue;

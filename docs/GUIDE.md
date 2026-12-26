@@ -11,6 +11,7 @@ Write what happens in the upper box and who speaks in the lower one: `MIRA: Hell
 ## Boards
 This is the finished page.
 - Click a panel, then **Add balloon**, and type.
+- Hindi and Gujarati can be typed anywhere, alone or beside English. On pages they use the bold Nirmala font of Windows, whatever font a design names.
 - Drag a balloon to place it. Drag the pink dot to aim its tail.
 - Use the slider for size, **No tail** for a plain bubble, **Join to last** to link two balloons.
 - **Choose picture** puts art in the panel. Drag it to move it and turn the wheel to zoom.

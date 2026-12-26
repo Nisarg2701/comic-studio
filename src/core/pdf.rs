@@ -1,7 +1,9 @@
 use super::*;
 
 /// A small PDF writer: text pages in Courier, the usual script font, and full page pictures.
+/// Indian scripts, which Courier does not have, are drawn from `fonts`.
 pub struct Pdf {
+    fonts: Option<Fonts>,
     pages: Vec<String>,
     images: Vec<(Vec<u8>, u32, u32)>,
     y: f64,
@@ -16,7 +18,7 @@ const LEAD: f64 = 13.0;
 const COLS: usize = 75;
 
 /// Text as a PDF string in the Windows Latin character set.
-// shortcut: characters outside Windows Latin print as "?", embed a font if a script needs other alphabets
+// shortcut: characters outside Windows Latin and the Indian scripts print as "?", embed a font if a script needs other alphabets
 fn pdf_str(s: &str) -> String {
     let mut out = String::from("(");
     for c in s.chars() {
@@ -65,8 +67,29 @@ fn wrap_cols(s: &str, cols: usize) -> Vec<String> {
 }
 
 impl Pdf {
-    pub fn new(footer: &str) -> Pdf {
-        Pdf { pages: vec![], images: vec![], y: 0.0, footer: footer.into() }
+    /// One row of text as page commands, starting at `x`, `y` (y grows up).
+    fn row(&self, s: &str, mut x: f64, y: f64, face: &str, size: f64) -> String {
+        let font = self.fonts.as_ref().map(|f| f.of(Face::Talk));
+        let mut out = String::new();
+        for (spare, t) in font.map_or(vec![(None, s)], |f| f.runs(s)) {
+            if let Some(f) = font.filter(|_| spare.is_some()) {
+                for l in f.shapes(t, x, 0.0, size) {
+                    for (i, p) in l.iter().enumerate() {
+                        out += &format!("{:.2} {:.2} {}\n", p.0, y - p.1, if i == 0 { "m" } else { "l" });
+                    }
+                }
+                out += "f\n";
+                x += f.width(t) * size;
+            } else {
+                out += &format!("BT /{face} {size} Tf {} {} Td {} Tj ET\n", x as i64, y as i64, pdf_str(t));
+                x += t.chars().count() as f64 * size * 0.6;
+            }
+        }
+        out
+    }
+
+    pub fn new(footer: &str, fonts: Option<Fonts>) -> Pdf {
+        Pdf { fonts, pages: vec![], images: vec![], y: 0.0, footer: footer.into() }
     }
 
     pub fn page(&mut self) {
@@ -82,7 +105,7 @@ impl Pdf {
             }
             let x = MARGIN + indent as f64 * PT * 0.6;
             let face = if bold { "B" } else { "R" };
-            let line = format!("BT /{face} {PT} Tf {} {} Td {} Tj ET\n", x as i64, self.y as i64, pdf_str(&row));
+            let line = self.row(&row, x, self.y, face, PT);
             self.pages.last_mut().expect("a page was just made sure of").push_str(&line);
             self.y -= LEAD;
         }
@@ -121,7 +144,7 @@ impl Pdf {
         obj(b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>");
         for (i, p) in self.pages.iter().enumerate() {
             obj(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /R 3 0 R /B 4 0 R >> >> /Contents {} 0 R >>", 6 + i * 2).as_bytes());
-            obj(stream(&format!("{p}BT /R 8 Tf 60 32 Td {} Tj ET\n", pdf_str(&format!("{}  {}", self.footer, i + 1)))).as_bytes());
+            obj(stream(&format!("{p}{}", self.row(&format!("{}  {}", self.footer, i + 1), MARGIN, 32.0, "R", 8.0))).as_bytes());
         }
         let tall = |w: u32, h: u32| 497 * h / w.max(1);
         for (i, (jpeg, w, h)) in self.images.iter().enumerate() {
@@ -151,8 +174,8 @@ impl Pdf {
     }
 }
 
-pub fn pdf_story(s: &Story) -> Vec<u8> {
-    let mut p = Pdf::new(&s.name);
+pub fn pdf_story(s: &Story, fonts: Option<Fonts>) -> Vec<u8> {
+    let mut p = Pdf::new(&s.name, fonts);
     p.page();
     p.text(if s.title.is_empty() { &s.name } else { &s.title }, 0, COLS, true);
     p.gap(1);
@@ -185,8 +208,8 @@ pub fn pdf_story(s: &Story) -> Vec<u8> {
     p.bytes()
 }
 
-pub fn pdf_script(s: &Script, numbers: &Numbers) -> Vec<u8> {
-    let mut p = Pdf::new(&format!("{}, {}", s.title, s.name));
+pub fn pdf_script(s: &Script, numbers: &Numbers, fonts: Option<Fonts>) -> Vec<u8> {
+    let mut p = Pdf::new(&format!("{}, {}", s.title, s.name), fonts);
     p.page();
     p.text(if s.title.is_empty() { &s.name } else { &s.title }, 0, COLS, true);
     p.gap(2);

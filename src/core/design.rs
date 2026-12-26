@@ -2,6 +2,7 @@
 
 use super::*;
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The look of a sound or a balloon, kept in a script and used by any of its lines, or in the studio for every script. An empty colour is the
 /// usual one. `fill` is the paper of a balloon, and behind a sound a burst that is there only when it has a colour.
@@ -36,7 +37,7 @@ pub struct Design {
 
 pub const SOUND_SHAPES: [&str; 4] = ["straight", "arc", "wave", "shake"];
 pub const BALLOON_SHAPES: [&str; 7] = ["round", "cloud", "burst", "shaky", "whisper", "box", "electric"];
-pub const FONTS: [&str; 14] = ["heavy", "wide", "narrow", "comic", "hand", "thin", "jagged", "chunky", "round", "brush", "scratchy", "stencil", "digital", "ancient"];
+pub const FONTS: [&str; 15] = ["heavy", "wide", "narrow", "comic", "hand", "thin", "jagged", "chunky", "round", "brush", "scratchy", "stencil", "digital", "ancient", "bangers"];
 /// Name, what the window calls it, least, most, and whether balloons have it too.
 pub const NUMBERS: [(&str, &str, i64, i64, bool); 9] = [
     ("size", "Size", 40, 300, true),
@@ -182,6 +183,7 @@ impl Design {
             "stencil" => Face::Stencil,
             "digital" => Face::Digital,
             "ancient" => Face::Ancient,
+            "bangers" => Face::Bangers,
             _ if self.is_sound() => Face::Sound,
             "heavy" => Face::Sound,
             _ => Face::Talk,
@@ -216,10 +218,10 @@ impl Design {
     }
 }
 
-/// One letter of a designed sound: its middle from the middle of the word, its size, and how far it is turned.
+/// One letter of a designed sound, with the signs that belong to it: its middle from the middle of the word, its size, and how far it is turned.
 #[derive(Clone, Debug)]
 pub struct Mark {
-    pub ch: char,
+    pub ch: String,
     pub x: f64,
     pub y: f64,
     pub size: f64,
@@ -235,18 +237,18 @@ pub fn noise(i: usize) -> f64 {
 /// Strings the letters of a sound along the design's shape. Also gives half the width and height of the whole.
 pub fn strung(text: &str, d: &Design, size: f64, measure: Measure) -> (Vec<Mark>, f64, f64) {
     let force = d.force as f64 / 100.0;
-    let last = (text.chars().count().max(2) - 1) as f64;
+    let last = (text.graphemes(true).count().max(2) - 1) as f64;
     let gap = d.gap as f64 / 100.0 * size;
     let mut at = 0.0;
     let mut out: Vec<Mark> = vec![];
     let mut half = vec![];
-    for (i, ch) in text.chars().enumerate() {
+    for (i, ch) in text.graphemes(true).enumerate() {
         let mut s = size * (1.0 + d.grow as f64 / 100.0 * 0.6 * (2.0 * i as f64 / last - 1.0));
         if d.shape == "shake" {
             s *= 1.0 + force * 0.2 * noise(i + 40);
         }
-        let w = measure(&ch.to_string(), d.face()) * s;
-        out.push(Mark { ch, x: at + w / 2.0, y: 0.0, size: s, turn: 0.0 });
+        let w = measure(ch, d.face()) * s;
+        out.push(Mark { ch: ch.into(), x: at + w / 2.0, y: 0.0, size: s, turn: 0.0 });
         half.push(w / 2.0);
         at += w + gap;
     }
@@ -535,7 +537,7 @@ pub fn scene_design(l: &Line, text: &str, scene: Option<Scene>) -> Option<Design
     let how = l.how.to_lowercase();
     let said = |starts: &str| how.split(|c: char| !c.is_alphanumeric()).any(|w| !w.is_empty() && starts.split(' ').any(|s| w.starts_with(s)));
     let letters = l.text.chars().filter(|c| c.is_alphabetic()).count();
-    let loud = l.text.ends_with("!!") || l.text.ends_with('!') && letters > 3 && l.text == l.text.to_uppercase();
+    let loud = l.text.ends_with("!!") || l.text.ends_with('!') && letters > 3 && l.text == l.text.to_uppercase() && l.text != l.text.to_lowercase();
     let (name, shape, force, width, size) = if said("think thought mind") {
         ("Thought", "cloud", 50, 5, 100)
     } else if said("whisper quiet soft mutter murmur") {

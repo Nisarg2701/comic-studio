@@ -1,9 +1,35 @@
 use super::{Face, Pt};
+use harfrust::{Buffer, ShapeOptions, ShaperFont};
+use std::sync::Arc;
 use ttf_parser::{GlyphId, OutlineBuilder};
 
 /// A font read just far enough to draw plain text: outlines, widths and the character map.
+/// With it may come a `Spare` for the letters it does not have.
 #[derive(Clone)]
-pub struct Ttf(ttf_parser::Face<'static>);
+pub struct Ttf(ttf_parser::Face<'static>, Option<Arc<Spare>>);
+
+/// A font for Hindi, Gujarati and the other Indian scripts, whose letters join and change places.
+pub struct Spare(ttf_parser::Face<'static>, harfrust::Font);
+
+impl Spare {
+    pub fn open(data: Vec<u8>, index: u32) -> Option<Arc<Spare>> {
+        let shaper = harfrust::Font::new(data.clone(), index)?;
+        ttf_parser::Face::parse(&data, index).ok()?;
+        Some(Arc::new(Spare(ttf_parser::Face::parse(data.leak(), index).ok()?, shaper)))
+    }
+
+    /// The glyphs of a text in the order they are drawn: which, how far moved from its place, and its width, in font units.
+    fn set(&self, s: &str) -> Vec<(GlyphId, Pt, f64)> {
+        let mut b = Buffer::new();
+        b.push_str(s);
+        b.guess_segment_properties();
+        if harfrust::shape(&ShaperFont::new(&self.1), &mut b, ShapeOptions::new()).is_err() {
+            return vec![];
+        }
+        let one = |(i, p): (&harfrust::GlyphInfo, &harfrust::GlyphPosition)| (GlyphId(i.glyph_id as u16), (p.x_offset as f64, p.y_offset as f64), p.x_advance as f64);
+        b.glyph_infos().iter().zip(b.glyph_positions()).map(one).collect()
+    }
+}
 
 struct Outline {
     x: f64,
@@ -62,7 +88,27 @@ impl Ttf {
     /// Fonts are opened once and used until the program ends, so their bytes are never freed.
     pub fn open(data: Vec<u8>) -> Option<Ttf> {
         ttf_parser::Face::parse(&data, 0).ok()?;
-        ttf_parser::Face::parse(data.leak(), 0).ok().map(Ttf)
+        ttf_parser::Face::parse(data.leak(), 0).ok().map(|f| Ttf(f, None))
+    }
+
+    pub fn with(self, spare: &Option<Arc<Spare>>) -> Ttf {
+        Ttf(self.0, spare.clone())
+    }
+
+    /// The text in pieces, each with the spare font if that is the one to draw it.
+    pub fn runs<'a>(&self, s: &'a str) -> Vec<(Option<&Spare>, &'a str)> {
+        let Some(spare) = self.1.as_deref() else { return vec![(None, s)] };
+        let mut cuts: Vec<(bool, usize)> = vec![];
+        for (at, c) in s.char_indices() {
+            // The two joiners say how the letters around them join, so they never stand alone.
+            let joiner = matches!(c, '\u{200C}' | '\u{200D}');
+            let other = !joiner && self.0.glyph_index(c).is_none() && spare.0.glyph_index(c).is_some();
+            if cuts.last().is_none_or(|l| l.0 != other && !joiner) {
+                cuts.push((other, at));
+            }
+        }
+        let ends = cuts.iter().skip(1).map(|c| c.1).chain([s.len()]);
+        cuts.iter().zip(ends).map(|((other, at), end)| (other.then_some(spare), &s[*at..end])).collect()
     }
 
     fn glyph(&self, c: char) -> GlyphId {
@@ -77,16 +123,34 @@ impl Ttf {
 
     /// Width of a text at size 1.
     pub fn width(&self, s: &str) -> f64 {
-        s.chars().map(|c| self.advance(self.glyph(c))).sum()
+        let one = |(spare, t): (Option<&Spare>, &str)| match spare {
+            Some(f) => f.set(t).iter().map(|g| g.2).sum::<f64>() / f.0.units_per_em() as f64,
+            None => t.chars().map(|c| self.advance(self.glyph(c))).sum(),
+        };
+        self.runs(s).into_iter().map(one).sum()
     }
 
     /// Flattened outlines of a line of text at `size`, starting at `x` with its baseline at `y` (y grows down).
     pub fn shapes(&self, s: &str, x: f64, y: f64, size: f64) -> Vec<Vec<Pt>> {
-        let mut o = Outline { x, y, k: size / self.units(), at: (0.0, 0.0), out: vec![] };
-        for c in s.chars() {
-            let g = self.glyph(c);
-            self.0.outline_glyph(g, &mut o);
-            o.x += self.advance(g) * size;
+        let mut o = Outline { x, y, k: 0.0, at: (0.0, 0.0), out: vec![] };
+        let mut at = x;
+        for (spare, t) in self.runs(s) {
+            if let Some(f) = spare {
+                o.k = size / f.0.units_per_em() as f64;
+                for (g, moved, wide) in f.set(t) {
+                    (o.x, o.y) = (at + moved.0 * o.k, y - moved.1 * o.k);
+                    f.0.outline_glyph(g, &mut o);
+                    at += wide * o.k;
+                }
+                continue;
+            }
+            o.k = size / self.units();
+            for c in t.chars() {
+                let g = self.glyph(c);
+                (o.x, o.y) = (at, y);
+                self.0.outline_glyph(g, &mut o);
+                at += self.advance(g) * size;
+            }
         }
         o.out
     }

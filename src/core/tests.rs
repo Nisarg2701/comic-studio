@@ -328,6 +328,31 @@ fn shapes_are_filled_with_smooth_edges_and_holes_stay_open() {
 }
 
 #[test]
+fn hindi_and_gujarati_letters_join_and_stay_whole() {
+    // The font comes with Windows, so it cannot be put beside the tests.
+    let Some(spare) = std::fs::read("C:/Windows/Fonts/Nirmala.ttc").ok().and_then(|b| Spare::open(b, 1)) else { return };
+    let plain = Ttf::open(std::fs::read("fonts/ComicNeue-Bold.ttf").unwrap()).unwrap();
+    let f = plain.clone().with(&Some(spare));
+    // Joined letters are narrower than the same ones side by side.
+    for (joined, apart) in [("क्ष", ["क", "ष"]), ("ક્ષ", ["ક", "ષ"])] {
+        assert!(f.width(joined) < 0.9 * (f.width(apart[0]) + f.width(apart[1])), "{joined}");
+    }
+    // The short i is typed after its letter and drawn before it, so it is not the letter with something added behind.
+    assert_ne!(f.shapes("कि", 0.0, 0.0, 40.0)[0], f.shapes("क", 0.0, 0.0, 40.0)[0]);
+    // English is as before, alone and beside Hindi.
+    assert_eq!(f.shapes("Go!", 3.0, 9.0, 40.0), plain.shapes("Go!", 3.0, 9.0, 40.0));
+    assert!((f.width("Go क्या OK") - f.width("Go ") - f.width("क्या") - f.width(" OK")).abs() < 1e-9);
+    let (marks, ..) = strung("बिजली!", &Design::new("d", "sound", "t"), 100.0, &|t, _| f.width(t));
+    assert_eq!(marks.iter().map(|m| m.ch.as_str()).collect::<Vec<_>>(), ["बि", "ज", "ली", "!"]);
+    // A script PDF draws the words instead of question marks.
+    let mut s = small();
+    s.intro = "Go क्या".into();
+    let pdf = |f| String::from_utf8_lossy(&pdf_story(&s, f)).into_owned();
+    assert!(pdf(None).contains("(Go ????)"));
+    assert!(pdf(Some(Fonts(vec![f]))).contains("(Go ) Tj"));
+}
+
+#[test]
 fn a_damaged_font_never_crashes() {
     assert!(Ttf::open(vec![0, 1, 0, 0, 0, 255]).is_none());
     let good = std::fs::read("fonts/ComicNeue-Bold.ttf").unwrap();
