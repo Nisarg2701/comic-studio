@@ -124,6 +124,17 @@ fn every_command_in_the_table_does_its_work() {
     assert!(try_call("export", &[("doc", "tram"), ("format", "md"), ("out", &format!("{root}/x.md"))]).is_err());
     assert!(call("info", &[]).to_string().contains("tram/main"));
 
+    let whole = (lines("tram/main"), version_numbers(root, "tram/main"));
+    let gone = call("script-delete", &[k]);
+    assert_eq!(gone["versions"], 2);
+    assert!(try_call("show", &[("doc", "tram/main")]).is_err());
+    assert!(try_call("validate", &[("doc", "tram/main")]).is_err(), "nothing wrong is no answer about a deleted script");
+    assert_eq!(call("info", &[])["deleted"][0]["backup"], gone["backup"]);
+    assert!(call("backups", &[("doc", "tram/main")])["backups"].as_array().unwrap().contains(&gone["backup"]));
+    call("restore", &[("doc", "tram/main"), ("backup", &got(&gone, "backup"))]);
+    assert_eq!((lines("tram/main"), version_numbers(root, "tram/main")), whole);
+    assert_eq!(call("info", &[])["deleted"], json!([]));
+
     // Refusals say why instead of guessing.
     let why = |name: &str, pairs: &[(&str, &str)]| run(root, name, &Args::of(pairs)).unwrap_err().0;
     assert_eq!(why("beat-edit", &[s]), "beat-edit needs beat: beat id or number");
@@ -131,6 +142,8 @@ fn every_command_in_the_table_does_its_work() {
     assert_eq!(why("beat-edit", &[s, ("beat", "1"), ("colour", "red")]), "beat-edit does not take colour");
     assert_eq!(why("no-such", &[]), "there is no command called no-such");
     why("show", &[("doc", "../../secrets")]);
+    assert_eq!(why("script-delete", &[("script", "tram")]), "a script is named story/script, not tram");
+    assert_eq!(why("script-delete", &[k, ("version", "1")]), "script-delete does not take version");
     for (name, more) in [("validate", None), ("backups", None), ("search", Some(("text", "a")))] {
         let args: Vec<_> = [("doc", "nope")].into_iter().chain(more).collect();
         assert_eq!(why(name, &args), "there is no document called nope");
@@ -138,7 +151,7 @@ fn every_command_in_the_table_does_its_work() {
 
     let used = used.into_inner();
     assert!(commands().iter().all(|c| used.contains(c.name)), "a command has no test");
-    assert_eq!(used.len(), 56);
+    assert_eq!(used.len(), 57);
 }
 
 /// Beats and scripts are separate documents: after the first draft, no command on one touches the other.
@@ -204,7 +217,7 @@ fn the_mcp_server_answers_and_stays_up() {
     assert!(out[1..3].iter().all(|a| a["error"]["code"] == -32700));
     assert_eq!(out[3]["error"]["code"], -32601);
     assert_eq!(out[4], json!({"jsonrpc": "2.0", "id": "p", "result": {}}));
-    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 56);
+    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 57);
     assert_eq!(out[6]["result"]["isError"], false);
     assert_eq!(out[7]["result"]["isError"], true);
     assert!(out[8]["result"]["content"][0]["text"].as_str().unwrap().contains("\"doc\":\"t\""));

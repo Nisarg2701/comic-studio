@@ -2,6 +2,7 @@
 //! disk, a dialog or the clipboard is put in `todo` and done by jobs.rs after the frame.
 
 use crate::core::*;
+use crate::store::Deleted;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -61,6 +62,8 @@ pub struct Open {
     pub base: String,
     pub stamp: i64,
     pub dirty: bool,
+    /// The newest deletion of a script with this key when it was opened. A later one means this script is gone.
+    pub seen: String,
 }
 
 #[derive(Clone)]
@@ -127,6 +130,8 @@ pub enum Job {
     Compare(u64),
     Restore(u64),
     RestoreBackup(String),
+    DeleteScript,
+    BringBack(Deleted),
     Create,
     ChooseData,
     ChooseFile,
@@ -154,6 +159,10 @@ pub enum New {
 pub enum Ask {
     New(New),
     Restore(String),
+    Delete,
+    BringBack(Deleted),
+    /// The open script, by name, was deleted by someone else. True when words not saved yet went to its backup.
+    Gone(String, bool),
     Export,
 }
 
@@ -213,6 +222,7 @@ pub struct State {
     /// A page being sharpened for print, which takes about half a minute.
     pub printing: Option<std::thread::JoinHandle<Res<String>>>,
     pub old_backups: Vec<String>,
+    pub deleted: Vec<Deleted>,
     pub compared: u64,
     pub diff: Vec<DiffLine>,
     pub hits: Vec<Hit>,
@@ -706,6 +716,34 @@ impl State {
             self.edit(spot("new", ""));
         }
         self.ask = what;
+    }
+
+    /// Drops the undo steps of a document that is gone, which would block the ones before them.
+    pub fn forget(&mut self, key: &str) {
+        self.undo.retain(|t| t.key != key);
+        self.redo.retain(|t| t.key != key);
+    }
+
+    /// Closes the open script, which is no longer in the data folder.
+    pub fn close_script(&mut self) {
+        let key = std::mem::take(&mut self.script_file).key;
+        self.script = Script::default();
+        self.scripts.retain(|c| c.key != key);
+        self.forget(&key);
+        self.versions.clear();
+        self.diff.clear();
+        self.compared = 0;
+        if self.ed.spot.kind() == Some(Kind::Script) {
+            self.leave();
+        }
+        if matches!(self.ask, Some(Ask::Delete | Ask::Export)) {
+            self.ask = None;
+        }
+        if matches!(self.screen, Screen::Script | Screen::Boards | Screen::Read | Screen::Remarks | Screen::Compare) {
+            self.go(Screen::Beats);
+        }
+        self.settle();
+        self.rev += 1;
     }
 
     /// Shows the thing called `id` in the documents that are open.

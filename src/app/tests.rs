@@ -14,7 +14,7 @@ const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cm
 const TWO: &str = "# T: script\n\n## ACT 1: ONE\n\n1. She runs.\nMIRA: Go!\n\n2. He waits.\n(silent)\n";
 
 fn opened<T: serde::Serialize>(key: &str, x: &T) -> Open {
-    Open { key: key.into(), base: encode(x), stamp: 1, dirty: false }
+    Open { key: key.into(), base: encode(x), stamp: 1, ..Open::default() }
 }
 
 fn studio() -> State {
@@ -409,4 +409,153 @@ fn a_sound_is_designed_for_its_scene_and_changed_by_hand() {
     w.s.design = kept.id;
     w.s.set_design("size", "200");
     assert_eq!((w.s.shelf.designs[0].size, w.s.script.design(&own).unwrap().size), (200, made.size));
+}
+
+/// Every file of a data folder and what is in it, without the lock and what the app keeps for itself.
+fn files(root: &str, skip: &str) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![root.to_string()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = format!("{d}/{}", e.file_name().to_string_lossy());
+            if e.path().is_dir() {
+                dirs.push(p);
+            } else if !p.contains(skip) && !p.ends_with(".lock") {
+                out.insert(p[root.len()..].to_string(), std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_script_is_deleted_and_brought_back_from_the_window() {
+    let t = sample("delete-window");
+    let root = &t.0;
+    let key = "night-tram/main";
+    freeze(root, key, "First").unwrap();
+    let before = files(root, "backups");
+    let mut w = Screenless::open(root);
+    w.click("Script");
+    w.click("Delete script");
+    let pages = w.s.script.pages.len();
+    let says = format!("Main has {pages} pages and 1 saved version.");
+    assert!(w.seen.iter().any(|(n, _)| *n == says), "{says}");
+    // Enter is Cancel.
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.s.ask.is_none());
+    assert_eq!(files(root, "backups"), before);
+
+    // Words typed a moment ago are saved first, so they are in the backup.
+    w.s.edit(spot("panel.text", &w.s.script.panels[0].id.clone()));
+    type_in(&mut w.s, " Typed last.");
+    w.s.ask(Some(Ask::Delete));
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let there = w.seen.iter().rev().find(|(n, _)| n == "Delete script").unwrap().1.center();
+    w.press(there, true);
+    w.press(there, false);
+    w.frame(vec![]);
+    assert!(script_ids(root, "night-tram").is_empty(), "{}", w.s.note);
+    assert_eq!((w.s.screen, w.s.script_file.key.as_str(), w.s.undo.len()), (Screen::Beats, "", 0));
+    let left: std::collections::BTreeMap<_, _> = before.into_iter().filter(|(p, _)| !p.contains("/scripts/")).collect();
+    assert_eq!(files(root, "backups"), left, "the last script goes, everything else stays byte for byte");
+    // The story and its beats still work, and nothing makes the script again.
+    w.key(Key::N, CTRL);
+    w.write("Still here.");
+    w.s.sync();
+    w.s.sync();
+    assert!(read_doc(root, "night-tram").unwrap().contains("Still here."));
+    assert!(script_ids(root, "night-tram").is_empty());
+
+    w.click("Settings");
+    w.click("Main, just now");
+    w.click("Bring back");
+    assert_eq!((w.s.script_file.key.as_str(), w.s.versions.len(), w.s.screen), (key, 1, Screen::Script));
+    assert!(w.s.script.panels[0].text.ends_with("Typed last."));
+}
+
+#[test]
+fn a_script_deleted_elsewhere_closes_and_keeps_what_was_being_typed() {
+    let t = sample("deleted-elsewhere");
+    let root = &t.0;
+    let key = "night-tram/main";
+    let cli = |name: &str, pairs: &[(&str, &str)]| crate::cli::run(root, name, &crate::cli::Args::of(pairs)).unwrap();
+    freeze(root, key, "First").unwrap();
+    let mut w = Screenless::open(root);
+    w.click("Script");
+    // An undo step of the story lies under the ones of the script.
+    w.s.beat = w.s.story.beats[0].id.clone();
+    w.s.beat_do("silent");
+    w.s.sync();
+    w.s.sync();
+    let panel = w.s.script.panels[0].id.clone();
+    w.s.edit(spot("panel.text", &panel));
+    type_in(&mut w.s, " Half a sentence");
+    assert!(w.s.script_file.dirty);
+    cli("script-delete", &[("script", key)]);
+    // A new script of the same name must not swallow the old one's words.
+    cli("script-new", &[("story", "night-tram"), ("name", "Main")]);
+    let new = read_doc(root, key).unwrap();
+    for _ in 0..4 {
+        w.s.sync();
+    }
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert_eq!(read_doc(root, key).unwrap(), new);
+    assert_eq!((w.s.ask.clone(), w.s.screen), (Some(Ask::Gone("Main".into(), true)), Screen::Beats));
+    w.click("OK");
+    w.s.step(true);
+    assert_eq!(w.s.note, "Undone", "the story's own step can still be undone");
+
+    let back = deleted_scripts(root, "night-tram");
+    assert_eq!(back.len(), 1);
+    cli("restore", &[("doc", key), ("backup", &back[0].backup)]);
+    let s = load_script(root, key).unwrap();
+    assert!(s.panels[s.panel_index(&panel).unwrap()].text.ends_with(" Half a sentence"));
+    assert_eq!(version_numbers(root, key), [1]);
+    assert_eq!(deleted_scripts(root, "night-tram").len(), 1, "the new script went to the backups in its place");
+}
+
+#[test]
+fn a_script_deleted_elsewhere_is_not_made_again_by_an_idle_or_closing_window() {
+    for (name, typing) in [("idle", false), ("closing", true)] {
+        let t = sample(name);
+        let mut w = Screenless::open(&t.0);
+        w.click("Script");
+        if typing {
+            w.s.edit(spot("panel.text", &w.s.script.panels[0].id.clone()));
+            type_in(&mut w.s, " Kept.");
+        }
+        delete_script(&t.0, "night-tram/main").unwrap();
+        // Closing asks once more, so the author gets to read it.
+        if typing {
+            assert!(!w.s.save_all())
+        } else {
+            w.s.sync()
+        }
+        assert!(w.s.save_all());
+        assert_eq!(w.s.ask, Some(Ask::Gone("Main".into(), typing)));
+        assert!(script_ids(&t.0, "night-tram").is_empty());
+        let d = deleted_scripts(&t.0, "night-tram").remove(0);
+        restore_backup(&t.0, &d.doc, &d.backup).unwrap();
+        assert_eq!(load_script(&t.0, &d.doc).unwrap().panels[0].text.ends_with(" Kept."), typing);
+    }
+}
+
+#[test]
+fn words_stay_in_the_window_when_the_whole_folder_is_out_of_reach() {
+    let t = sample("unplugged");
+    let mut w = Screenless::open(&t.0);
+    w.click("Script");
+    w.s.edit(spot("panel.text", &w.s.script.panels[0].id.clone()));
+    type_in(&mut w.s, " More.");
+    let away = format!("{}-away", t.0);
+    std::fs::rename(&t.0, &away).unwrap();
+    w.s.sync();
+    w.s.sync();
+    assert!(w.s.script_file.dirty && w.s.bad && !exists(&t.0));
+    std::fs::rename(&away, &t.0).unwrap();
+    assert!(w.s.save_all());
+    assert!(read_doc(&t.0, "night-tram/main").unwrap().contains(" More."));
 }

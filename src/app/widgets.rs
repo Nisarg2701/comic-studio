@@ -125,6 +125,10 @@ pub fn on(yes: bool) -> Btn {
 }
 
 pub fn btn(ui: &mut Ui, label: &str, kind: Btn) -> bool {
+    button(ui, label, kind).clicked()
+}
+
+pub fn button(ui: &mut Ui, label: &str, kind: Btn) -> Response {
     let look = Look {
         size: 15.0,
         lh: 18.0,
@@ -170,7 +174,7 @@ pub fn btn(ui: &mut Ui, label: &str, kind: Btn) -> bool {
     let r = r.translate(vec2(-slip / 2.0, -slip / 2.0));
     ui.painter().rect(r, 0.0, fill, edge, StrokeKind::Inside);
     ui.painter().galley(r.min + vec2(10.0, 8.0), g, look.color);
-    out.clicked()
+    out
 }
 
 /// A caption box: ink on yellow, as wide as its words.

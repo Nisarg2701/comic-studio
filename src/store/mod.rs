@@ -120,17 +120,20 @@ fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or(".", |p| p.0)
 }
 
-/// Another program may have the file open for a moment on Windows, so a refused write is tried again.
-fn write_doc(path: &str, text: &str) -> Res<()> {
-    fs::create_dir_all(parent(path)).map_err(io_why(path))?;
-    let mut tries = 0;
-    loop {
-        match write_whole(path, text.as_bytes()) {
-            Err(_) if tries < 20 => tries += 1,
-            r => return r.map_err(io_why(path)),
+/// Another program may have a file open for a moment on Windows, so a refused change is tried again.
+fn insist(change: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for _ in 0..20 {
+        if change().is_ok() {
+            return Ok(());
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+    change()
+}
+
+fn write_doc(path: &str, text: &str) -> Res<()> {
+    fs::create_dir_all(parent(path)).map_err(io_why(path))?;
+    insist(|| write_whole(path, text.as_bytes())).map_err(io_why(path))
 }
 
 fn pretty<T: Serialize>(x: &T) -> String {
@@ -199,15 +202,45 @@ fn json_names(dir: &str) -> Vec<String> {
     out
 }
 
-/// The backups of a document, oldest first.
+/// The backups of a document, oldest first. Those of `deletions` are among them.
 pub fn backups(root: &str, key: &str) -> Vec<String> {
-    if key_path(root, key).is_err() { vec![] } else { json_names(&backup_dir(root, key)) }
+    if key_path(root, key).is_err() {
+        return vec![];
+    }
+    let mut out = json_names(&backup_dir(root, key));
+    out.extend(deletions(root, key));
+    out.sort();
+    out
+}
+
+/// What marks the backup of a deleted script: a folder that holds the draft and every version, as they were.
+const DELETED: &str = " deleted";
+
+/// The whole scripts that were deleted under this key, oldest first. They are never thrown away.
+fn deletions(root: &str, key: &str) -> Vec<String> {
+    names(&backup_dir(root, key)).into_iter().filter(|n| n.contains(DELETED) && !n.ends_with(".json")).collect()
+}
+
+/// The newest deletion of a script with this key, or nothing.
+pub fn last_deletion(root: &str, key: &str) -> String {
+    deletions(root, key).pop().unwrap_or_default()
+}
+
+/// The first deletion after the one called `seen`: where a script that was open then has gone.
+pub fn deletion_since(root: &str, key: &str, seen: &str) -> Option<String> {
+    deletions(root, key).into_iter().find(|d| d.as_str() > seen)
+}
+
+/// The document inside a backup.
+fn backup_file(root: &str, key: &str, name: &str) -> String {
+    let at = format!("{}/{name}", backup_dir(root, key));
+    if name.contains(DELETED) { format!("{at}/draft.json") } else { format!("{at}.json") }
 }
 
 /// Keeps a copy of `text`. `every` is the least time in seconds between two copies; 0 always keeps one.
 fn back_up(root: &str, key: &str, text: &str, every: i64) -> Res<()> {
     let dir = backup_dir(root, key);
-    let have = backups(root, key);
+    let have = json_names(&dir);
     if every > 0 && have.last().is_some_and(|b| *b > time_name(now() - every)) {
         return Ok(());
     }
@@ -242,14 +275,50 @@ fn back_up(root: &str, key: &str, text: &str, every: i64) -> Res<()> {
 /// Saves `mine`, which was edited from `base`, on top of whatever is on disk now. Edits made by someone else
 /// in between are merged in. What could not be merged is kept in `conflicts/` and reported.
 pub fn save_text(root: &str, key: &str, base: &str, mine: &str, every: i64) -> Res<Saved> {
+    let gone = || Refused(format!("{key} was deleted in the meantime, so it was left that way. The change is kept in its backups"));
+    save_open(root, key, base, mine, every, None)?.ok_or_else(gone)
+}
+
+/// Like `save_text`, for a document that has been open for a while. A script that is no longer there is not
+/// made again: the answer is `None`, and what was changed is kept in its backup. `seen` is the script's last
+/// deletion when it was opened, so a new script of the same name is not mistaken for the old one.
+pub fn save_open(root: &str, key: &str, base: &str, mine: &str, every: i64, seen: Option<&str>) -> Res<Option<Saved>> {
     let path = key_path(root, key)?;
+    if let Some((story, _)) = key.split_once('/')
+        && !exists(&key_path(root, story)?)
+    {
+        // Not a deleted script: the whole folder is out of reach, such as a drive that was taken out.
+        return refuse(format!("the story {story} is not in the data folder"));
+    }
     let _lock = hold(root)?;
     let Ok(mine_v) = serde_json::from_str::<Value>(mine) else { return refuse("not valid JSON") };
-    if !exists(&path) {
-        write_doc(&path, &pretty(&mine_v))?;
-        return Ok(Saved { text: mine.into(), clashes: vec![], changed: true });
+    let there = Path::new(&path).try_exists().map_err(io_why(&path))?;
+    if key.contains('/') {
+        let to = match seen {
+            Some(s) => deletion_since(root, key, s),
+            None => Some(last_deletion(root, key)).filter(|d| !d.is_empty()),
+        };
+        if !there || seen.is_some() && to.is_some() {
+            if serde_json::from_str::<Value>(base).ok().as_ref() != Some(&mine_v) {
+                let kept = to.is_some_and(|b| join(root, key, &backup_file(root, key, &b), base, mine, every).is_ok());
+                if !kept {
+                    back_up(root, key, &pretty(&mine_v), 0)?;
+                }
+            }
+            return Ok(None);
+        }
     }
-    let disk = read_text(&path)?;
+    if !there {
+        write_doc(&path, &pretty(&mine_v))?;
+        return Ok(Some(Saved { text: mine.into(), clashes: vec![], changed: true }));
+    }
+    join(root, key, &path, base, mine, every).map(Some)
+}
+
+/// Joins `mine` onto the file at `path`. The caller holds the lock.
+fn join(root: &str, key: &str, path: &str, base: &str, mine: &str, every: i64) -> Res<Saved> {
+    let Ok(mine_v) = serde_json::from_str::<Value>(mine) else { return refuse("not valid JSON") };
+    let disk = read_text(path)?;
     let Ok(disk_v) = serde_json::from_str::<Value>(&disk) else { return refuse(format!("{path} is not valid JSON, so it was left alone")) };
     if mine_v == disk_v {
         return Ok(Saved { text: mine.into(), clashes: vec![], changed: false });
@@ -260,7 +329,7 @@ pub fn save_text(root: &str, key: &str, base: &str, mine: &str, every: i64) -> R
         let name = key.replace('/', ".").replace('@', "character.");
         write_doc(&format!("{root}/conflicts/{} {name}.txt", time_name(now())), &m.clashes.join("\n"))?;
     }
-    write_doc(&path, &pretty(&m.value))?;
+    write_doc(path, &pretty(&m.value))?;
     Ok(Saved { text: m.value.to_string(), clashes: m.clashes, changed: true })
 }
 
@@ -419,12 +488,95 @@ pub fn restore_version(root: &str, key: &str, n: u64) -> Res<u64> {
     Ok(kept)
 }
 
-/// Puts a backup back. The document as it was is backed up first.
+/// Puts a backup back. The document as it was is backed up first. A deleted script comes back whole: the
+/// backup of its deletion becomes the script again, and any other backup of its draft brings the versions along.
 pub fn restore_backup(root: &str, key: &str, name: &str) -> Res<()> {
     if !backups(root, key).iter().any(|b| b == name) {
         return refuse(format!("{key} has no backup named {name}"));
     }
-    let old = read_text(&format!("{}/{name}.json", backup_dir(root, key)))?;
+    if name.contains(DELETED) {
+        return bring_back(root, key, name);
+    }
+    let old = read_text(&backup_file(root, key, name))?;
+    let path = key_path(root, key)?;
+    if key.contains('/') && !exists(&path) {
+        let whole = last_deletion(root, key);
+        if whole.is_empty() || exists(parent(&path)) {
+            return create(root, key, &decode::<Script>(&old).map_err(|e| Refused(format!("{name} does not follow the format: {e}")))?);
+        }
+        bring_back(root, key, &whole)?;
+    }
     save_text(root, key, &read_doc(root, key)?, &old, 0)?;
     Ok(())
+}
+
+// ---- deleting scripts ----
+
+/// Deletes a script with all its versions and gives the name of the backup that holds them. The script's folder
+/// moves into the backups in one step, so it is always whole in one place, and stays put when that fails.
+pub fn delete_script(root: &str, key: &str) -> Res<String> {
+    match key.split('/').count() {
+        1 => return refuse(format!("a script is named story/script, not {key}")),
+        2 => {}
+        _ => return refuse(format!("only a whole script can be deleted, named story/script. Saved versions are never deleted: {key}")),
+    }
+    if !exists(&key_path(root, key)?) {
+        return no_such(format!("script called {key}"));
+    }
+    let _lock = hold(root)?;
+    set_aside(root, key).map_err(|e| Refused(format!("nothing was deleted, because {key} could not be moved to the backups: {}", e.0)))
+}
+
+/// Moves a script's folder to the backups. The caller holds the lock.
+fn set_aside(root: &str, key: &str) -> Res<String> {
+    let (path, dir) = (key_path(root, key)?, backup_dir(root, key));
+    let first = time_name(now()) + DELETED;
+    let free = |n: &String| !exists(&format!("{dir}/{n}"));
+    let name = std::iter::once(first.clone()).chain((2..).map(|n| format!("{first} {n}"))).find(free).expect("numbers do not run out");
+    move_dir(parent(&path), &format!("{dir}/{name}"))?;
+    Ok(name)
+}
+
+/// Makes a deletion the script again. A script that has taken its name since goes to the backups whole.
+fn bring_back(root: &str, key: &str, name: &str) -> Res<()> {
+    let (path, dir) = (key_path(root, key)?, backup_dir(root, key));
+    let _lock = hold(root)?;
+    let to = parent(&path);
+    let other = if exists(to) { Some(set_aside(root, key)?) } else { None };
+    move_dir(&format!("{dir}/{name}"), to).inspect_err(|_| {
+        if let Some(o) = &other {
+            let _ = move_dir(&format!("{dir}/{o}"), to);
+        }
+    })
+}
+
+fn move_dir(from: &str, to: &str) -> Res<()> {
+    fs::create_dir_all(parent(to)).map_err(io_why(parent(to)))?;
+    insist(|| fs::rename(from, to)).map_err(io_why(from))
+}
+
+/// A script that can be brought back.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Deleted {
+    pub doc: String,
+    pub name: String,
+    pub backup: String,
+}
+
+/// The deleted scripts of a story. One that vanished without a deletion is there with its newest backup.
+pub fn deleted_scripts(root: &str, story: &str) -> Vec<Deleted> {
+    let mut out = vec![];
+    for id in names(&format!("{root}/backups")).iter().filter_map(|d| d.strip_prefix(&format!("story.{story}."))) {
+        let key = format!("{story}/{id}");
+        let Ok(path) = key_path(root, &key) else { continue };
+        let mut have = deletions(root, &key);
+        if have.is_empty() && !exists(&path) {
+            have.extend(backups(root, &key).pop());
+        }
+        for backup in have {
+            let name = load::<Script>(&backup_file(root, &key, &backup), &key).map_or(key.clone(), |s| s.name);
+            out.push(Deleted { doc: key.clone(), name, backup });
+        }
+    }
+    out
 }

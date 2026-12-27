@@ -752,8 +752,9 @@ fn script_side(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
         }
     }
     page_ops(ui, s);
-    let Some(i) = s.script.page_index(&s.page) else { return };
-    if let Some(tex) = shots.page(ui.ctx(), s, "card", i, 170.0) {
+    if let Some(i) = s.script.page_index(&s.page)
+        && let Some(tex) = shots.page(ui.ctx(), s, "card", i, 170.0)
+    {
         ui.vertical_centered(|ui| {
             let (r, out) = ui.allocate_exact_size(vec2(170.0, 170.0 * PAGE_H as f32 / PAGE_W as f32), Sense::click());
             out.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Open this page in Boards"));
@@ -762,6 +763,10 @@ fn script_side(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
                 s.go(Screen::Boards);
             }
         });
+    }
+    heading(ui, "Whole script");
+    if btn(ui, "Delete script", Btn::Quiet) {
+        s.ask(Some(Ask::Delete));
     }
 }
 
@@ -1685,6 +1690,15 @@ fn settings(ui: &mut Ui, s: &mut State) {
         if let Some(b) = flow(ui, &list) {
             s.ask(Some(Ask::Restore(b)));
         }
+        if !s.deleted.is_empty() {
+            ui.add_space(12.0);
+            heading(ui, &format!("Deleted scripts of {}", s.story.name));
+            para(ui, "Each is kept whole, with all its versions. Choose one to bring it back.", SMALL);
+            let list: Vec<_> = s.deleted.iter().rev().map(|d| (format!("{}, {}", d.name, ago(&d.backup, now())), Btn::Plain, d.clone())).collect();
+            if let Some(d) = flow(ui, &list) {
+                s.ask(Some(Ask::BringBack(d)));
+            }
+        }
     }
     ui.add_space(12.0);
     heading(ui, "Work with an agent");
@@ -1758,6 +1772,44 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                     Some(false) => close = true,
                     None => {}
                 }
+            }
+            Some(Ask::Delete) => {
+                caption(ui, "Delete this script?", title);
+                let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+                let versions = if s.versions.is_empty() { String::new() } else { format!(" and {}", count(s.versions.len(), "saved version")) };
+                para(ui, &format!("{} has {}{versions}.", s.script.name, count(s.script.pages.len(), "page")), PLAIN.of(INK));
+                para(ui, "The beats and the other scripts stay as they are. The whole script goes to the backups first, and Settings can bring it back.", SMALL);
+                ui.horizontal(|ui| {
+                    let cancel = button(ui, "Cancel", Btn::Main);
+                    let delete = button(ui, "Delete script", Btn::Plain);
+                    // Enter means Cancel, until Tab goes to the other one.
+                    if !cancel.has_focus() && !delete.has_focus() {
+                        cancel.request_focus();
+                    }
+                    close = cancel.clicked();
+                    if delete.clicked() {
+                        s.todo.push(Job::DeleteScript);
+                    }
+                });
+            }
+            Some(Ask::BringBack(d)) => {
+                caption(ui, "Bring this script back?", title);
+                para(ui, &format!("{} returns as it was {}, with the versions its backup holds.", d.name, ago(&d.backup, now())), PLAIN.of(SOFT));
+                if let Some(c) = s.scripts.iter().find(|c| c.key == d.doc) {
+                    para(ui, &format!("It takes the place of {}, which goes to the deleted scripts whole.", c.name), PLAIN.of(INK));
+                }
+                match flow(ui, &[("Bring back", Btn::Main, true), ("Cancel", Btn::Quiet, false)]) {
+                    Some(true) => s.todo.push(Job::BringBack(d)),
+                    Some(false) => close = true,
+                    None => {}
+                }
+            }
+            Some(Ask::Gone(name, words)) => {
+                caption(ui, "This script was deleted", title);
+                para(ui, &format!("{name} was deleted outside this window, so it was closed."), PLAIN.of(INK));
+                let kept = if words { "What you had just typed is kept with it in the backups. " } else { "" };
+                para(ui, &format!("{kept}Settings can bring it back."), SMALL);
+                close = btn(ui, "OK", Btn::Main);
             }
             Some(Ask::Export) => {
                 caption(ui, "Export", title);

@@ -43,6 +43,7 @@ script-version | Save the draft as a new version. Versions never change. | *scri
 script-versions | List saved versions. | *script=story/script
 script-compare | Show what changed between two versions. | *script=story/script; *from=version number; to=version number, or empty for the draft
 script-restore | Make the draft equal to a version. The draft is saved as a version first. | *script=story/script; *version=version number
+script-delete | Delete a whole script, the draft and every saved version. The story, its beats and other scripts stay. All of it goes to the backups first, and restore brings it back with its versions. Ask the author before using this. | *script=story/script
 page-add | Add a page. | *script=story/script; after=page id or number
 page-edit | Change a page. | *script=story/script; *page=page id or number; title=; layout=; grid=rows of panel letters, such as a a b / c d d; rh=row heights, such as 1, 1.4; lead=; book=words with | between them, such as cover, where bleed fills the page with its one panel and inset puts the last panel small in the lower right corner; extra=; spread=true or false; gutter=colour like #ffffff
 page-move | Move a page; the others renumber. | *script=story/script; *page=page id or number; *to=its new page number
@@ -75,7 +76,7 @@ character-photo | Add a reference photo, change its caption or take it off the s
 picture-clean | Take the sparkle marks an image tool left out of a picture file. The answer says where they were. | *file=JPG or PNG to read; *out=PNG to write; look=more places to search, as left,top,right,bottom in thousandths of the picture with / between places; stars=marks to take out where you say, as middle x,middle y,half width in pixels with / between them; boxes=boxes to take out, as left,top,right,bottom in pixels with / between them; only=numbers of the found patches to repair, separated by commas; grid=true to draw the lines of grid paper back through
 picture-band | Letter words along a glowing gold band in a picture file, following its curve. | *file=JPG or PNG to read; *words=PNG of the words on a transparent background; *out=PNG to write; *area=where the band is, as left,top,right,bottom in pixels; fill=how much of the band's height the words take, 10 to 100 percent
 backups | List the automatic backups of a document. | *doc=story id, story/script, or @character
-restore | Put a backup back. What is there now is backed up first. | *doc=story id, story/script, or @character; *backup=name from backups
+restore | Put a backup back. What is there now is backed up first. A deleted script comes back with all its versions. | *doc=story id, story/script, or @character; *backup=name from backups; one with the word deleted holds a whole deleted script
 ";
 
 pub fn commands() -> Vec<Command> {
@@ -814,11 +815,12 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
             };
             let mut docs = all_docs(root).into_iter().map(|d| Ok(json!({"name": title(&d)?, "doc": d}))).collect::<Res<Vec<_>>>()?;
             docs.push(json!({"name": "Designs for every script", "doc": SHELF}));
-            answer(&[("data", root.into()), ("docs", docs.into())])
+            let deleted: Vec<Deleted> = story_ids(root).iter().flat_map(|s| deleted_scripts(root, s)).collect();
+            answer(&[("data", root.into()), ("docs", docs.into()), ("deleted", json!(deleted))])
         }
         "show" => answer(&[("text", show_text(root, &doc, &a.line("at"))?.into()), ("doc", doc.into())]),
         // An empty answer about a document that is not there would read as "nothing wrong". Its backups may outlive it.
-        "validate" | "search" | "backups" if !matches!(doc.as_str(), "" | SHELF) && !exists(&key_path(root, &doc)?) && backups(root, &doc).is_empty() => {
+        "validate" | "search" | "backups" if !matches!(doc.as_str(), "" | SHELF) && !exists(&key_path(root, &doc)?) && (name != "backups" || backups(root, &doc).is_empty()) => {
             return no_such(format!("document called {doc}"));
         }
         "search" => {
@@ -877,6 +879,11 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
             let kept = restore_version(root, &script, version("version")?)?;
             let kept = if kept == 0 { String::new() } else { kept.to_string() };
             answer(&[("doc", script.into()), ("saved_draft_as", kept.into())])
+        }
+        "script-delete" => {
+            let versions = version_numbers(root, &script).len();
+            let backup = delete_script(root, &script)?;
+            answer(&[("doc", script.into()), ("backup", backup.into()), ("versions", versions.into())])
         }
         "character-new" => answer(&[("doc", new_character(root, &a.line("name"), &a.line("file"))?.into())]),
         "backups" => {

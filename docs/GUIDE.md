@@ -34,6 +34,11 @@ It works from the sound's own letters, the words of the panel and the picture's 
 ## Table read, Notes, Versions
 **Table read** lists every spoken line in order; click one to go to it. **Notes** are reminders on a page or panel, never lettered. **Versions** keeps the script exactly as it is under a name. Click a version to see what changed since. Going back to one saves the draft as a new version first.
 
+## Deleting a script
+**Delete script**, at the foot of the right side in Script, asks first and says how many pages the script has. The draft and all its versions go; the beats, characters, designs and other scripts stay as they are. To get it back, open **Settings** and choose it under **Deleted scripts**. It returns with all its versions. Ctrl+Z does not bring back a script.
+
+If an agent deletes the script you have open, the window closes it and tells you. What you had just typed is kept with the script in the backups.
+
 ## Characters
 Text in sections, reference photos, and every beat and panel the character appears in.
 
@@ -50,6 +55,6 @@ For Claude Code and Antigravity there is a plugin with the same tools and the wo
 - Antigravity: `agy plugin install ./dist/plugin`
 
 ## If something goes wrong
-Ctrl+Z undoes, also after saving. **Settings** lists backups of the open storyboard; the first of each day is kept. If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
+Ctrl+Z undoes, also after saving. **Settings** lists backups of the open storyboard and its deleted scripts; the first backup of each day and every deleted script are kept. If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
 
 The program needs no network and never uses one.

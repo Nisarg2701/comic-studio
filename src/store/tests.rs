@@ -111,3 +111,117 @@ fn times_go_both_ways() {
     }
     assert_eq!(time_secs("junk"), None);
 }
+
+/// The files in a script's folder, as they are.
+fn script_files(root: &str, key: &str) -> Vec<(String, Vec<u8>)> {
+    let path = key_path(root, key).unwrap();
+    let dir = parent(&path);
+    names(dir).into_iter().map(|n| (n.clone(), fs::read(format!("{dir}/{n}")).unwrap())).collect()
+}
+
+/// A story with two scripts; the first has two versions and a draft that differs from both.
+fn two_scripts(root: &str) -> Vec<(String, Vec<u8>)> {
+    let sc = script_from_story(&made(root), &mut Ids { state: 5 }, "main", "Main", 4);
+    create(root, "tram/main", &sc).unwrap();
+    create(root, "tram/other", &Script { id: "other".into(), ..sc.clone() }).unwrap();
+    freeze(root, "tram/main", "One").unwrap();
+    let mut next = sc.clone();
+    next.panels[0].text = "Two.".into();
+    save_text(root, "tram/main", &encode(&sc), &encode(&next), 0).unwrap();
+    freeze(root, "tram/main", "Two").unwrap();
+    let mut last = next.clone();
+    last.panels[0].text = "Draft.".into();
+    save_text(root, "tram/main", &encode(&next), &encode(&last), 0).unwrap();
+    script_files(root, "tram/main")
+}
+
+#[test]
+fn a_deleted_script_comes_back_whole() {
+    let t = Temp::new("delete");
+    let root = &t.0;
+    let was = two_scripts(root);
+    let (story, other) = (read_doc(root, "tram").unwrap(), script_files(root, "tram/other"));
+    let key = "tram/main";
+    let backup = delete_script(root, key).unwrap();
+    assert_eq!(script_ids(root, "tram"), ["other"]);
+    assert_eq!((read_doc(root, "tram").unwrap(), script_files(root, "tram/other")), (story, other));
+    assert_eq!(backups(root, key).last(), Some(&backup));
+
+    // A late save does not make it again; the words go to the backup.
+    let draft = load::<Script>(&backup_file(root, key, &backup), key).unwrap();
+    let mut mine = draft.clone();
+    mine.panels[1].text = "Late.".into();
+    assert!(save_text(root, key, &encode(&draft), &encode(&mine), 0).is_err_and(|e| e.0.contains("deleted")));
+    assert_eq!(script_ids(root, "tram"), ["other"]);
+
+    // Another script takes the name, then the first comes back: both are kept whole.
+    create(root, key, &Script { name: "New".into(), ..draft.clone() }).unwrap();
+    freeze(root, key, "New one").unwrap();
+    let new = script_files(root, key);
+    restore_backup(root, key, &backup).unwrap();
+    let now = script_files(root, key);
+    assert_eq!(load_script(root, key).unwrap(), mine);
+    assert_eq!(now[1..], was[1..], "every version, byte for byte");
+    restore_backup(root, key, &last_deletion(root, key)).unwrap();
+    assert_eq!(script_files(root, key), new);
+}
+
+#[test]
+fn an_older_draft_of_a_deleted_script_brings_its_versions() {
+    let t = Temp::new("delete-draft");
+    let root = &t.0;
+    two_scripts(root);
+    let key = "tram/main";
+    delete_script(root, key).unwrap();
+    let old = backups(root, key)[1].clone();
+    restore_backup(root, key, &old).unwrap();
+    assert_eq!(load_script(root, key).unwrap().panels[0].text, "Two.");
+    assert_eq!(version_numbers(root, key), [1, 2]);
+
+    // Removed by hand, with no deletion to fall back on: the draft still comes back.
+    fs::remove_dir_all(format!("{root}/stories/tram/scripts/main")).unwrap();
+    let found = deleted_scripts(root, "tram");
+    assert_eq!(found.len(), 1);
+    restore_backup(root, key, &found[0].backup).unwrap();
+    assert!(load_script(root, key).is_ok());
+}
+
+#[test]
+fn nothing_is_deleted_when_the_backup_fails() {
+    let t = Temp::new("delete-fails");
+    let root = &t.0;
+    let was = two_scripts(root);
+    // A file held open keeps Windows from moving the folder.
+    let held = fs::File::open(format!("{root}/stories/tram/scripts/main/v0001.json")).unwrap();
+    assert!(delete_script(root, "tram/main").is_err_and(|e| e.0.starts_with("nothing was deleted")));
+    drop(held);
+    assert_eq!(script_files(root, "tram/main"), was);
+    // No room for backups at all.
+    fs::remove_dir_all(format!("{root}/backups")).unwrap();
+    fs::write(format!("{root}/backups"), "in the way").unwrap();
+    assert!(delete_script(root, "tram/main").is_err_and(|e| e.0.starts_with("nothing was deleted")));
+    assert_eq!(script_files(root, "tram/main"), was);
+}
+
+#[test]
+fn only_a_whole_script_that_exists_is_deleted() {
+    let t = Temp::new("delete-names");
+    let root = &t.0;
+    let was = two_scripts(root);
+    for (key, says) in [
+        ("tram/none", "there is no script called tram/none"),
+        ("none/main", "there is no script called none/main"),
+        ("tram/v0001", "there is no script called"),
+        ("tram", "a script is named story/script, not tram"),
+        ("@mira", "a script is named story/script"),
+        ("", "a script is named story/script"),
+        ("tram/main/1", "Saved versions are never deleted"),
+        ("tram/main/v0001.json", "Saved versions are never deleted"),
+        ("tram/..", "not a document id"),
+        ("@tram/main", "not a document id"),
+    ] {
+        let why = delete_script(root, key).unwrap_err().0;
+        assert!(why.contains(says), "{key}: {why}");
+    }
+    assert_eq!(script_files(root, "tram/main"), was);
+}

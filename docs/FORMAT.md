@@ -11,6 +11,7 @@ characters/NAME.json                            a character sheet
 designs.json                                    the studio's designs, for every script
 media/HASH.jpg, HASH.png                        pictures, named by their content
 backups/                                        copies made by the app
+backups/story.STORY.SCRIPT/TIME deleted/        a deleted script: its draft and versions, as they were
 conflicts/                                      words that lost when two writers changed the same place
 cache/                                          small copies of photos; safe to delete
 .lock                                           held for a moment while anyone writes
@@ -68,6 +69,12 @@ The script is a copy, not a view: after the first draft nothing done to the beat
 ## Versions and characters
 
 A version is `number`, `name`, `created` in UTC, and the whole `script`.
+
+**Deleting a script**: `script-delete` moves the script's whole folder, the draft and every version, into its backups in one step. If that fails, nothing is deleted. Nothing else changes, and a story without scripts is a normal story. A deletion is never thrown away by itself.
+- `restore` with that backup moves the folder back, every version byte for byte, so the backup becomes the script again. If a new script has taken the name, that one goes to the backups whole first. An older backup of the draft can be put back too, and brings the versions of the last deletion with it.
+- `info` lists what can come back under `deleted`, with the `doc` and `backup` that `restore` takes.
+- A script that was deleted while someone had it open is not made again by their next save. Their unsaved words are joined into the draft in the backup.
+- A single saved version cannot be deleted.
 
 A character is `format`, `id`, `name`, `title`, `aliases`, `intro`, `sections` (`id`, `title`, `text`) and `photos` (`file` in media, `caption`). A character appears in a beat or panel when its id is listed, or when its name or an alias speaks there or stands in the text.
 

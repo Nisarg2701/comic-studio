@@ -13,7 +13,7 @@ Two programs share one library, `comic`.
 
 ## The files are the truth
 
-The window holds nothing that is not in the data folder, apart from the last second of typing. Every save takes the lock, reads the file again, joins the change onto it (`core/merge.rs`, a three way join on ids and fields), keeps a backup, and swaps the new file in whole. The window looks at its open files every 0.7 seconds and takes changes in through the same join, so an agent and a person can work on one story together.
+The window holds nothing that is not in the data folder, apart from the last second of typing. Every save takes the lock, reads the file again, joins the change onto it (`core/merge.rs`, a three way join on ids and fields), keeps a backup, and swaps the new file in whole. The window looks at its open files every 0.7 seconds and takes changes in through the same join, so an agent and a person can work on one story together. A script that was deleted meanwhile is closed, not written again; unsaved words go into its backup.
 
 Beats and scripts are two documents. A script starts as a copy of the beats and is never tied to them again.
 

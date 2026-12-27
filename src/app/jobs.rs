@@ -17,7 +17,7 @@ fn pick(title: &str, kinds: &[&str]) -> Option<String> {
 }
 
 fn opened(key: &str, text: String, stamp: i64) -> Open {
-    Open { key: key.into(), base: text, stamp, dirty: false }
+    Open { key: key.into(), base: text, stamp, ..Open::default() }
 }
 
 impl State {
@@ -61,6 +61,9 @@ impl State {
     pub fn load(&mut self, key: &str) {
         self.save_all();
         if let Err(e) = self.load_any(key) {
+            if stamp(&self.root, key) == 0 {
+                self.forget(key);
+            }
             self.warn(e.0);
         }
         self.settle();
@@ -92,6 +95,7 @@ impl State {
             s.compared = 0;
             s.diff.clear();
             s.old_backups = backups(&s.root, story);
+            s.deleted = deleted_scripts(&s.root, story);
         }
         let script = if key.contains('/') {
             key.to_string()
@@ -101,8 +105,9 @@ impl State {
             s.script_file.key.clone()
         };
         if script != s.script_file.key {
+            let seen = last_deletion(&s.root, &script);
             let x = load_script(&s.root, &script)?;
-            s.script_file = opened(&script, encode(&x), stamp(&s.root, &script));
+            s.script_file = Open { seen, ..opened(&script, encode(&x), stamp(&s.root, &script)) };
             s.script = x;
             s.page.clear();
             s.panel.clear();
@@ -126,19 +131,39 @@ impl State {
         self.versions = version_numbers(&self.root, key).into_iter().filter_map(|n| load_version(&self.root, key, n).ok().map(|x| (n, x.name, x.created))).collect();
     }
 
-    /// Writes one document if it has changes, joined with whatever is on disk now.
+    /// True when the open script was deleted by someone else.
+    fn vanished(&self, k: Kind) -> bool {
+        let f = &self.script_file;
+        // Without its story the whole folder is out of reach, and that is no deletion.
+        if k != Kind::Script || f.key.is_empty() || stamp(&self.root, &self.story_file.key) == 0 {
+            return false;
+        }
+        stamp(&self.root, &f.key) == 0 || deletion_since(&self.root, &f.key, &f.seen).is_some()
+    }
+
+    /// Writes one document if it has changes, joined with whatever is on disk now. A deleted script is closed.
     fn save_one(&mut self, k: Kind) {
         let f = self.file(k).clone();
-        if f.key.is_empty() || !f.dirty {
+        if f.key.is_empty() || !f.dirty && !self.vanished(k) {
             return;
         }
         let mine = self.text_of(k);
-        match save_text(&self.root, &f.key, &f.base, &mine, BACKUP_EVERY) {
-            Ok(x) => {
+        let seen = (k == Kind::Script).then_some(f.seen.as_str());
+        match save_open(&self.root, &f.key, &f.base, &mine, BACKUP_EVERY, seen) {
+            Ok(None) => {
+                let name = std::mem::take(&mut self.script.name);
+                self.close_script();
+                let kept = if f.dirty { ". What you typed is in its backup" } else { "" };
+                self.warn(format!("{name} was deleted outside this window{kept}"));
+                if self.ask.is_none() {
+                    self.ask = Some(Ask::Gone(name, f.dirty));
+                }
+            }
+            Ok(Some(x)) => {
                 if x.text != mine {
                     self.put_doc(k, &x.text);
                 }
-                *self.file(k) = opened(&f.key, x.text, stamp(&self.root, &f.key));
+                *self.file(k) = Open { seen: f.seen, ..opened(&f.key, x.text, stamp(&self.root, &f.key)) };
                 if !x.clashes.is_empty() {
                     self.warn("Someone else changed the same place. Your words are kept; theirs are in the conflicts folder.");
                 } else if !self.bad || self.note.starts_with("Not saved") {
@@ -149,10 +174,11 @@ impl State {
         }
     }
 
-    /// Saves everything open. False when something could not be written.
+    /// Saves everything open. False when something could not be written, or the script turned out to be deleted.
     pub fn save_all(&mut self) -> bool {
+        let script = self.script_file.key.clone();
         KINDS.into_iter().for_each(|k| self.save_one(k));
-        !KINDS.iter().any(|k| self.file(*k).dirty)
+        self.script_file.key == script && !KINDS.iter().any(|k| self.file(*k).dirty)
     }
 
     /// Saves what has rested for a moment, and takes in what someone else has written.
@@ -173,6 +199,10 @@ impl State {
             if f.key.is_empty() {
                 continue;
             }
+            if self.vanished(k) {
+                self.save_one(k);
+                continue;
+            }
             if f.dirty {
                 if self.tick - self.changed_at >= 1 {
                     self.save_one(k);
@@ -185,7 +215,7 @@ impl State {
             }
             // A half finished or broken file is left for the next look.
             if read_doc(&self.root, &f.key).is_ok_and(|t| self.put_doc(k, &t)) {
-                *self.file(k) = opened(&f.key, self.text_of(k), now);
+                *self.file(k) = Open { seen: f.seen, ..opened(&f.key, self.text_of(k), now) };
                 self.say("Updated from outside");
             }
         }
@@ -325,10 +355,10 @@ impl State {
             }
             Job::Create => s.create_new()?,
             Job::NewVersion => {
+                s.save_all();
                 if s.script_file.key.is_empty() {
                     return Ok(());
                 }
-                s.save_all();
                 let n = freeze(&s.root, &s.script_file.key, s.value(&spot("version", "")).trim())?;
                 s.local.remove("version");
                 s.leave();
@@ -338,6 +368,9 @@ impl State {
             }
             Job::Compare(n) => {
                 s.save_all();
+                if s.script_file.key.is_empty() {
+                    return Ok(());
+                }
                 let old = load_version(&s.root, &s.script_file.key, n)?;
                 s.diff = diff_lines(&script_text(&s.root, &old.script)?, &script_text(&s.root, &s.script)?);
                 s.compared = n;
@@ -345,6 +378,9 @@ impl State {
             }
             Job::Restore(n) => {
                 s.save_all();
+                if s.script_file.key.is_empty() {
+                    return Ok(());
+                }
                 let kept = restore_version(&s.root, &s.script_file.key, n)?;
                 s.reload(Kind::Script);
                 s.compared = 0;
@@ -360,6 +396,31 @@ impl State {
                 s.old_backups = backups(&s.root, &s.story_file.key);
                 s.say(format!("The storyboard is back to how it was {}", ago(&b, now())));
             }
+            Job::DeleteScript => {
+                s.ask = None;
+                // Words that could not be saved would not be in the backup either.
+                if !s.save_all() || s.script_file.key.is_empty() {
+                    return Ok(());
+                }
+                delete_script(&s.root, &s.script_file.key)?;
+                let name = s.script.name.clone();
+                s.close_script();
+                s.deleted = deleted_scripts(&s.root, &s.story_file.key);
+                s.say(format!("{name} is deleted. Settings can bring it back."));
+            }
+            Job::BringBack(d) => {
+                s.ask = None;
+                if !s.save_all() {
+                    return Ok(());
+                }
+                restore_backup(&s.root, &d.doc, &d.backup)?;
+                if s.script_file.key == d.doc {
+                    s.close_script();
+                }
+                s.deleted = deleted_scripts(&s.root, &s.story_file.key);
+                s.say(format!("{} is back", d.name));
+                s.load(&d.doc);
+            }
             Job::Search => {
                 s.save_all();
                 let q = s.value(&spot("find", "")).trim().to_string();
@@ -371,6 +432,7 @@ impl State {
                 s.save_all();
                 s.issues = issues(&s.root, "");
                 s.old_backups = backups(&s.root, &s.story_file.key);
+                s.deleted = deleted_scripts(&s.root, &s.story_file.key);
             }
             Job::Reveal => {
                 let folder = s.root.replace('/', "\\");

@@ -77,7 +77,7 @@ jobs = []
 # 1. Names that try to leave the data folder.
 for n in ["../x", "..\\x", "a/../../x", "C:\\x", "/x", "\\\\host\\share", "sample/..", "sample/../..", "con", "nul", "a:b", ".", "..", "", "x\0y", "%2e%2e/x", "sample/main/x", "@../x", "@..\\..\\x"]:
     jobs += [(refuse, f"show {n!r}", "show", dict(doc=n)), (refuse, f"beat-add {n!r}", "beat-add", dict(story=n, action="x")),
-             (refuse, f"character-edit {n!r}", "character-edit", dict(character=n, name="x"))]
+             (refuse, f"character-edit {n!r}", "character-edit", dict(character=n, name="x")), (refuse, f"script-delete {n!r}", "script-delete", dict(script=n))]
 # 2. Pictures that lie about themselves.
 ok = png(4, 4, b"\0" + b"\1" * 12 + (b"\0" + b"\1" * 12) * 3)
 pics = {"huge.png": png(60000, 60000, b"\0" * 1000), "zero.png": png(0, 0, b""), "short.png": ok[:40], "empty.png": b"", "text.png": b"hello",

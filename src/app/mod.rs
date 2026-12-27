@@ -53,7 +53,7 @@ impl eframe::App for Studio {
         if ctx.input(|i| i.viewport().close_requested()) && !self.s.save_all() && !self.leaving {
             self.leaving = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.s.warn(format!("{}. Close again to leave without it.", self.s.note));
+            self.s.warn(format!("{}. Close again to leave.", self.s.note));
         }
     }
 
