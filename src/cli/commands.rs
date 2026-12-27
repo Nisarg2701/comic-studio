@@ -27,6 +27,7 @@ validate | List problems: broken links, wrong grids, crowded balloons, dashes in
 export | Write a document as Markdown, PDF, JSON or finished pages. | *doc=story id, story/script, or @character; *format=md, pdf, json, pages for a PDF of finished pages, png, or print for JPG pages sharpened with Upscayl; *out=file to write; version=saved version number, for a script; page=only this page, for pages, png and print
 story-new | Start a storyboard, empty or from a numbered Markdown file. | *name=its name; file=Markdown file to read
 story-edit | Change a storyboard's own fields. | *story=story id; name=; title=; status=; intro=
+story-delete | Delete a whole storyboard: its beats and every script it still has, with their versions. Characters, pictures, designs and other stories stay. All of it goes to the backups first, and restore brings it back whole, to its place in the order. Ask the author before using this. | *story=story id
 story-order | Set the order stories are listed in. | *stories=story ids, separated by commas
 beat-add | Add a beat after another one, or at the end of a section. | *story=story id; after=beat id or number; section=section id; action=what we see; lines=dialogue and sounds, one per line as NAME: text; notes=; characters=character ids, separated by commas
 beat-edit | Change a beat. Only what you give changes. | *story=story id; *beat=beat id or number; action=; lines=dialogue and sounds, one per line as NAME: text; notes=; silent=true or false; characters=character ids, separated by commas
@@ -76,7 +77,7 @@ character-photo | Add a reference photo, change its caption or take it off the s
 picture-clean | Take the sparkle marks an image tool left out of a picture file. The answer says where they were. | *file=JPG or PNG to read; *out=PNG to write; look=more places to search, as left,top,right,bottom in thousandths of the picture with / between places; stars=marks to take out where you say, as middle x,middle y,half width in pixels with / between them; boxes=boxes to take out, as left,top,right,bottom in pixels with / between them; only=numbers of the found patches to repair, separated by commas; grid=true to draw the lines of grid paper back through
 picture-band | Letter words along a glowing gold band in a picture file, following its curve. | *file=JPG or PNG to read; *words=PNG of the words on a transparent background; *out=PNG to write; *area=where the band is, as left,top,right,bottom in pixels; fill=how much of the band's height the words take, 10 to 100 percent
 backups | List the automatic backups of a document. | *doc=story id, story/script, or @character
-restore | Put a backup back. What is there now is backed up first. A deleted script comes back with all its versions. | *doc=story id, story/script, or @character; *backup=name from backups; one with the word deleted holds a whole deleted script
+restore | Put a backup back. What is there now is backed up first. A deleted story or script comes back whole, with all versions. | *doc=story id, story/script, or @character; *backup=name from backups; one with the word deleted holds a whole deleted story or script
 ";
 
 pub fn commands() -> Vec<Command> {
@@ -762,7 +763,9 @@ pub fn new_story(root: &str, name: &str, file: &str) -> Res<String> {
     if name.is_empty() {
         return refuse("a story needs a name");
     }
-    let id = fresh_id(name, &story_ids(root));
+    // A deleted story keeps its id, so its backups are never taken for those of a new one.
+    let taken: Vec<String> = story_ids(root).into_iter().chain(deleted_stories(root).into_iter().map(|d| d.doc)).collect();
+    let id = fresh_id(name, &taken);
     let mut s = Story { title: name.into(), ..Story::new(&id, name) };
     if !file.is_empty() {
         s = story_from_md(&read_text(file)?, &id, name);
@@ -815,7 +818,8 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
             };
             let mut docs = all_docs(root).into_iter().map(|d| Ok(json!({"name": title(&d)?, "doc": d}))).collect::<Res<Vec<_>>>()?;
             docs.push(json!({"name": "Designs for every script", "doc": SHELF}));
-            let deleted: Vec<Deleted> = story_ids(root).iter().flat_map(|s| deleted_scripts(root, s)).collect();
+            let mut deleted = deleted_stories(root);
+            deleted.extend(story_ids(root).iter().flat_map(|s| deleted_scripts(root, s)));
             answer(&[("data", root.into()), ("docs", docs.into()), ("deleted", json!(deleted))])
         }
         "show" => answer(&[("text", show_text(root, &doc, &a.line("at"))?.into()), ("doc", doc.into())]),
@@ -843,6 +847,11 @@ fn run_other(root: &str, name: &str, a: &Args) -> Res<Value> {
             answer(&[("wrote", a.line("out").into())])
         }
         "story-new" => answer(&[("doc", new_story(root, &a.line("name"), &a.line("file"))?.into())]),
+        "story-delete" => {
+            let (id, scripts) = (a.line("story"), script_ids(root, &a.line("story")));
+            let backup = delete_story(root, &id)?;
+            answer(&[("doc", id.into()), ("backup", backup.into()), ("scripts", scripts.into())])
+        }
         "story-order" => {
             let ids = a.list("stories");
             let have = story_ids(root);

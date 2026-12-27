@@ -13,7 +13,8 @@ Use the `comic-studio` MCP tools for every read and change. Never edit the files
 - **Beats and scripts are separate.** A script may differ from its beats on purpose. Changing one never means changing the other, unless the user asks for both.
 - **Dialogue has no dashes.** Use a comma, a full stop or a new balloon.
 - Ask before deleting a story part, a page, a character or a picture.
-- **Always ask before `script-delete`**, naming the script and its number of pages. It removes the draft and every version, so never use it to tidy up or to start a script again. To bring a script back, take its `doc` and `backup` from `deleted` in `info` and call `restore`.
+- **Always ask before `story-delete`**, naming the storyboard, its number of beats and the scripts that go with it. It removes them all, with every version. Never use it to tidy up or to start a story again.
+- **Always ask before `script-delete`**, naming the script and its number of pages. It removes the draft and every version, so never use it to tidy up or to start a script again. To bring a script or storyboard back, take its `doc` and `backup` from `deleted` in `info` and call `restore`.
 
 ## Working
 1. `info` lists what there is. `show` with `doc` reads one document; add `at` for a single page, panel or beat. `search` finds words anywhere.

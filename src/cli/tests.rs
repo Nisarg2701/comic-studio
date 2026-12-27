@@ -135,6 +135,22 @@ fn every_command_in_the_table_does_its_work() {
     assert_eq!((lines("tram/main"), version_numbers(root, "tram/main")), whole);
     assert_eq!(call("info", &[])["deleted"], json!([]));
 
+    assert_eq!(got(&call("story-new", &[("name", "Zoo")]), "doc"), "zoo");
+    let scripts = script_ids(root, "tram");
+    let gone = call("story-delete", &[s]);
+    assert_eq!((gone["doc"].as_str(), gone["scripts"].as_array().unwrap().len()), (Some("tram"), scripts.len()));
+    assert_eq!(call("info", &[])["deleted"], json!([{"doc": "tram", "name": "Tram", "backup": gone["backup"]}]));
+    assert!(!call("info", &[])["docs"].to_string().contains("tram"));
+    for (name, key) in [("show", "tram"), ("validate", "tram"), ("show", "tram/main")] {
+        assert!(try_call(name, &[("doc", key)]).is_err());
+    }
+    assert!(try_call("beat-add", &[s, ("action", "Late.")]).is_err() && try_call("script-new", &[s, ("name", "Late")]).is_err());
+    assert_eq!(got(&call("story-new", &[("name", "Tram")]), "doc"), "tram-2", "a deleted story keeps its id");
+    call("restore", &[("doc", "tram"), ("backup", &got(&gone, "backup"))]);
+    assert_eq!((story_ids(root), script_ids(root, "tram")), (vec!["tram".into(), "zoo".into(), "tram-2".into()], scripts));
+    assert_eq!((lines("tram/main"), version_numbers(root, "tram/main")), whole);
+    assert_eq!(call("info", &[])["deleted"], json!([]));
+
     // Refusals say why instead of guessing.
     let why = |name: &str, pairs: &[(&str, &str)]| run(root, name, &Args::of(pairs)).unwrap_err().0;
     assert_eq!(why("beat-edit", &[s]), "beat-edit needs beat: beat id or number");
@@ -144,6 +160,8 @@ fn every_command_in_the_table_does_its_work() {
     why("show", &[("doc", "../../secrets")]);
     assert_eq!(why("script-delete", &[("script", "tram")]), "a script is named story/script, not tram");
     assert_eq!(why("script-delete", &[k, ("version", "1")]), "script-delete does not take version");
+    assert_eq!(why("story-delete", &[("story", "tram/main")]), "a storyboard is named by its story id, not tram/main");
+    assert_eq!(why("story-delete", &[("story", "nope")]), "there is no story called nope");
     for (name, more) in [("validate", None), ("backups", None), ("search", Some(("text", "a")))] {
         let args: Vec<_> = [("doc", "nope")].into_iter().chain(more).collect();
         assert_eq!(why(name, &args), "there is no document called nope");
@@ -151,7 +169,7 @@ fn every_command_in_the_table_does_its_work() {
 
     let used = used.into_inner();
     assert!(commands().iter().all(|c| used.contains(c.name)), "a command has no test");
-    assert_eq!(used.len(), 57);
+    assert_eq!(used.len(), 58);
 }
 
 /// Beats and scripts are separate documents: after the first draft, no command on one touches the other.
@@ -217,7 +235,7 @@ fn the_mcp_server_answers_and_stays_up() {
     assert!(out[1..3].iter().all(|a| a["error"]["code"] == -32700));
     assert_eq!(out[3]["error"]["code"], -32601);
     assert_eq!(out[4], json!({"jsonrpc": "2.0", "id": "p", "result": {}}));
-    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 57);
+    assert_eq!(out[5]["result"]["tools"].as_array().unwrap().len(), 58);
     assert_eq!(out[6]["result"]["isError"], false);
     assert_eq!(out[7]["result"]["isError"], true);
     assert!(out[8]["result"]["content"][0]["text"].as_str().unwrap().contains("\"doc\":\"t\""));

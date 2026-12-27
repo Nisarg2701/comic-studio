@@ -62,7 +62,7 @@ pub struct Open {
     pub base: String,
     pub stamp: i64,
     pub dirty: bool,
-    /// The newest deletion of a script with this key when it was opened. A later one means this script is gone.
+    /// The newest deletion of a story or script with this key when it was opened. A later one means this one is gone.
     pub seen: String,
 }
 
@@ -130,6 +130,7 @@ pub enum Job {
     Compare(u64),
     Restore(u64),
     RestoreBackup(String),
+    DeleteStory,
     DeleteScript,
     BringBack(Deleted),
     Create,
@@ -159,10 +160,11 @@ pub enum New {
 pub enum Ask {
     New(New),
     Restore(String),
-    Delete,
+    /// Whether to delete the open story or script.
+    Delete(Kind),
     BringBack(Deleted),
-    /// The open script, by name, was deleted by someone else. True when words not saved yet went to its backup.
-    Gone(String, bool),
+    /// The open story or script, by name, was deleted by someone else. True when words not saved yet went to its backup.
+    Gone(Kind, String, bool),
     Export,
 }
 
@@ -222,6 +224,7 @@ pub struct State {
     /// A page being sharpened for print, which takes about half a minute.
     pub printing: Option<std::thread::JoinHandle<Res<String>>>,
     pub old_backups: Vec<String>,
+    /// The deleted stories, and the deleted scripts of the open one.
     pub deleted: Vec<Deleted>,
     pub compared: u64,
     pub diff: Vec<DiffLine>,
@@ -736,11 +739,34 @@ impl State {
         if self.ed.spot.kind() == Some(Kind::Script) {
             self.leave();
         }
-        if matches!(self.ask, Some(Ask::Delete | Ask::Export)) {
+        if matches!(self.ask, Some(Ask::Delete(Kind::Script) | Ask::Export)) {
             self.ask = None;
         }
         if matches!(self.screen, Screen::Script | Screen::Boards | Screen::Read | Screen::Remarks | Screen::Compare) {
             self.go(Screen::Beats);
+        }
+        self.settle();
+        self.rev += 1;
+    }
+
+    /// Closes the open story and its script, which are no longer in the data folder. No other story is opened,
+    /// so nothing that was meant for this one can reach another.
+    pub fn close_story(&mut self) {
+        self.close_script();
+        let key = std::mem::take(&mut self.story_file).key;
+        self.story = Story::default();
+        self.stories.retain(|x| x.key != key);
+        self.scripts.clear();
+        self.old_backups.clear();
+        self.deleted.retain(|d| !d.doc.contains('/'));
+        let of_it = |t: &Step| t.key.split('/').next() == Some(&key);
+        self.undo.retain(|t| !of_it(t));
+        self.redo.retain(|t| !of_it(t));
+        if self.ed.spot.kind() == Some(Kind::Story) {
+            self.leave();
+        }
+        if !matches!(self.ask, Some(Ask::New(New::Story | New::Sheet))) {
+            self.ask = None;
         }
         self.settle();
         self.rev += 1;

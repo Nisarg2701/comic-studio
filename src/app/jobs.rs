@@ -85,8 +85,9 @@ impl State {
         }
         let story = key.split('/').next().unwrap_or(key);
         if story != s.story_file.key {
+            let seen = last_deletion(&s.root, story);
             let x = load_story(&s.root, story)?;
-            s.story_file = opened(story, encode(&x), stamp(&s.root, story));
+            s.story_file = Open { seen, ..opened(story, encode(&x), stamp(&s.root, story)) };
             s.story = x;
             s.section.clear();
             s.beat.clear();
@@ -94,8 +95,7 @@ impl State {
             s.script_file = Open::default();
             s.compared = 0;
             s.diff.clear();
-            s.old_backups = backups(&s.root, story);
-            s.deleted = deleted_scripts(&s.root, story);
+            s.read_backups();
         }
         let script = if key.contains('/') {
             key.to_string()
@@ -131,34 +131,63 @@ impl State {
         self.versions = version_numbers(&self.root, key).into_iter().filter_map(|n| load_version(&self.root, key, n).ok().map(|x| (n, x.name, x.created))).collect();
     }
 
-    /// True when the open script was deleted by someone else.
-    fn vanished(&self, k: Kind) -> bool {
-        let f = &self.script_file;
-        // Without its story the whole folder is out of reach, and that is no deletion.
-        if k != Kind::Script || f.key.is_empty() || stamp(&self.root, &self.story_file.key) == 0 {
-            return false;
-        }
-        stamp(&self.root, &f.key) == 0 || deletion_since(&self.root, &f.key, &f.seen).is_some()
+    /// Reads what Settings can bring back.
+    fn read_backups(&mut self) {
+        let (root, story) = (&self.root, &self.story_file.key);
+        self.deleted = deleted_stories(root);
+        self.old_backups = backups(root, story);
+        // A whole deleted story is not an earlier state of this one.
+        self.old_backups.retain(|b| !self.deleted.iter().any(|d| d.doc == *story && d.backup == *b));
+        self.deleted.extend(deleted_scripts(root, story));
     }
 
-    /// Writes one document if it has changes, joined with whatever is on disk now. A deleted script is closed.
+    /// True when the open story or script was deleted by someone else.
+    fn vanished(&self, k: Kind) -> bool {
+        let gone = |f: &Open| !f.key.is_empty() && deletion_since(&self.root, &f.key, &f.seen).is_some();
+        let f = &self.script_file;
+        match k {
+            Kind::Story => gone(&self.story_file),
+            // Without its story, either the story was deleted or the whole folder is out of reach.
+            Kind::Script if f.key.is_empty() || stamp(&self.root, &self.story_file.key) == 0 => false,
+            Kind::Script => stamp(&self.root, &f.key) == 0 || gone(f),
+            _ => false,
+        }
+    }
+
+    /// Closes the open story or script, which someone else deleted, and says so.
+    fn close_gone(&mut self, k: Kind, mut words: bool) {
+        let name = if k == Kind::Story { self.story.name.clone() } else { self.script.name.clone() };
+        if k == Kind::Story {
+            // The script went with its story. Its words go to the backup too, before anything is closed.
+            let f = self.script_file.clone();
+            if f.dirty {
+                if let Err(e) = save_open(&self.root, &f.key, &f.base, &self.text_of(Kind::Script), BACKUP_EVERY, Some(&f.seen)) {
+                    return self.warn(format!("Not saved yet: {}", e.0));
+                }
+                words = true;
+            }
+            self.close_story();
+            self.read_backups();
+        } else {
+            self.close_script();
+        }
+        let kept = if words { ". What you typed is in its backup" } else { "" };
+        self.warn(format!("{name} was deleted outside this window{kept}"));
+        if self.ask.is_none() {
+            self.ask = Some(Ask::Gone(k, name, words));
+        }
+    }
+
+    /// Writes one document if it has changes, joined with whatever is on disk now. A deleted story or script is closed.
     fn save_one(&mut self, k: Kind) {
         let f = self.file(k).clone();
         if f.key.is_empty() || !f.dirty && !self.vanished(k) {
             return;
         }
         let mine = self.text_of(k);
-        let seen = (k == Kind::Script).then_some(f.seen.as_str());
+        let seen = matches!(k, Kind::Story | Kind::Script).then_some(f.seen.as_str());
         match save_open(&self.root, &f.key, &f.base, &mine, BACKUP_EVERY, seen) {
-            Ok(None) => {
-                let name = std::mem::take(&mut self.script.name);
-                self.close_script();
-                let kept = if f.dirty { ". What you typed is in its backup" } else { "" };
-                self.warn(format!("{name} was deleted outside this window{kept}"));
-                if self.ask.is_none() {
-                    self.ask = Some(Ask::Gone(name, f.dirty));
-                }
-            }
+            Ok(None) => self.close_gone(k, f.dirty),
             Ok(Some(x)) => {
                 if x.text != mine {
                     self.put_doc(k, &x.text);
@@ -174,11 +203,11 @@ impl State {
         }
     }
 
-    /// Saves everything open. False when something could not be written, or the script turned out to be deleted.
+    /// Saves everything open. False when something could not be written, or the story or script turned out to be deleted.
     pub fn save_all(&mut self) -> bool {
-        let script = self.script_file.key.clone();
+        let open = (self.story_file.key.clone(), self.script_file.key.clone());
         KINDS.into_iter().for_each(|k| self.save_one(k));
-        self.script_file.key == script && !KINDS.iter().any(|k| self.file(*k).dirty)
+        (&self.story_file.key, &self.script_file.key) == (&open.0, &open.1) && !KINDS.iter().any(|k| self.file(*k).dirty)
     }
 
     /// Saves what has rested for a moment, and takes in what someone else has written.
@@ -237,6 +266,7 @@ impl State {
         let words = self.value(&spot("find", "")).trim().to_string();
         let from = self.compared.to_string();
         let (name, args): (&str, Vec<(&str, &str)>) = match self.screen {
+            Screen::Beats if story.is_empty() => ("info", vec![]),
             Screen::Beats => ("show", vec![("doc", story), ("at", &self.section)]),
             Screen::Script | Screen::Boards => ("show", vec![("doc", script), ("at", &page)]),
             Screen::Designs if self.script.design(&self.design).is_some() => ("show", vec![("doc", script), ("at", "designs")]),
@@ -389,12 +419,27 @@ impl State {
                 s.say(if kept == 0 { "The draft is already the same".into() } else { format!("Back to version {n}. The draft before is version {kept}.") });
             }
             Job::RestoreBackup(b) => {
-                s.save_all();
                 s.ask = None;
+                s.save_all();
+                if s.story_file.key.is_empty() {
+                    return Ok(());
+                }
                 restore_backup(&s.root, &s.story_file.key, &b)?;
                 s.reload(Kind::Story);
-                s.old_backups = backups(&s.root, &s.story_file.key);
+                s.read_backups();
                 s.say(format!("The storyboard is back to how it was {}", ago(&b, now())));
+            }
+            Job::DeleteStory => {
+                s.ask = None;
+                // Words that could not be saved would not be in the backup either.
+                if !s.save_all() || s.story_file.key.is_empty() {
+                    return Ok(());
+                }
+                delete_story(&s.root, &s.story_file.key)?;
+                let name = s.story.name.clone();
+                s.close_story();
+                s.read_backups();
+                s.say(format!("{name} is deleted. Settings can bring it back."));
             }
             Job::DeleteScript => {
                 s.ask = None;
@@ -405,7 +450,7 @@ impl State {
                 delete_script(&s.root, &s.script_file.key)?;
                 let name = s.script.name.clone();
                 s.close_script();
-                s.deleted = deleted_scripts(&s.root, &s.story_file.key);
+                s.read_backups();
                 s.say(format!("{name} is deleted. Settings can bring it back."));
             }
             Job::BringBack(d) => {
@@ -417,7 +462,10 @@ impl State {
                 if s.script_file.key == d.doc {
                     s.close_script();
                 }
-                s.deleted = deleted_scripts(&s.root, &s.story_file.key);
+                if s.story_file.key == d.doc {
+                    s.close_story();
+                }
+                s.read_backups();
                 s.say(format!("{} is back", d.name));
                 s.load(&d.doc);
             }
@@ -431,8 +479,7 @@ impl State {
             Job::Check => {
                 s.save_all();
                 s.issues = issues(&s.root, "");
-                s.old_backups = backups(&s.root, &s.story_file.key);
-                s.deleted = deleted_scripts(&s.root, &s.story_file.key);
+                s.read_backups();
             }
             Job::Reveal => {
                 let folder = s.root.replace('/', "\\");
@@ -458,6 +505,9 @@ impl State {
         }
         let file = s.value(&spot("file", ""));
         s.save_all();
+        if what == New::Script && s.story_file.key.is_empty() {
+            return Ok(());
+        }
         let mut ids = s.ids();
         let key = match what {
             New::Story => new_story(&s.root, &name, &file)?,

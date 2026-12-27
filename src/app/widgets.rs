@@ -389,7 +389,9 @@ pub fn keys(s: &mut State, ctx: &egui::Context) {
     }
     let beats = s.screen == Screen::Beats;
     let one = |s: &mut State, what: &str| {
-        if beats {
+        if s.blank() {
+            // There is no story to put a beat in.
+        } else if beats {
             s.beat_do(what)
         } else if matches!(s.screen, Screen::Script | Screen::Boards) {
             s.panel_do(what)

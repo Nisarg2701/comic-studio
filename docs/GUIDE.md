@@ -39,6 +39,9 @@ It works from the sound's own letters, the words of the panel and the picture's 
 
 If an agent deletes the script you have open, the window closes it and tells you. What you had just typed is kept with the script in the backups.
 
+## Deleting a storyboard
+**Delete storyboard**, at the foot of the right side in Beats, asks first and says how many beats and scripts go with it. Characters, pictures, designs and other stories stay as they are. To get it back, open **Settings** and choose it under **Deleted storyboards**. It returns to its place in the list with its scripts and all their versions. Ctrl+Z does not bring back a storyboard. As with a script, one that an agent deletes while you have it open is closed, and what you had just typed is kept.
+
 ## Characters
 Text in sections, reference photos, and every beat and panel the character appears in.
 
@@ -55,6 +58,6 @@ For Claude Code and Antigravity there is a plugin with the same tools and the wo
 - Antigravity: `agy plugin install ./dist/plugin`
 
 ## If something goes wrong
-Ctrl+Z undoes, also after saving. **Settings** lists backups of the open storyboard and its deleted scripts; the first backup of each day and every deleted script are kept. If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
+Ctrl+Z undoes, also after saving. **Settings** lists backups of the open storyboard, its deleted scripts, and deleted storyboards; the first backup of each day and everything deleted are kept. If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
 
 The program needs no network and never uses one.

@@ -213,20 +213,20 @@ pub fn backups(root: &str, key: &str) -> Vec<String> {
     out
 }
 
-/// What marks the backup of a deleted script: a folder that holds the draft and every version, as they were.
+/// What marks the backup of a deleted story or script: its whole folder, as it was.
 const DELETED: &str = " deleted";
 
-/// The whole scripts that were deleted under this key, oldest first. They are never thrown away.
+/// The whole stories or scripts that were deleted under this key, oldest first. They are never thrown away.
 fn deletions(root: &str, key: &str) -> Vec<String> {
     names(&backup_dir(root, key)).into_iter().filter(|n| n.contains(DELETED) && !n.ends_with(".json")).collect()
 }
 
-/// The newest deletion of a script with this key, or nothing.
+/// The newest deletion of a story or script with this key, or nothing.
 pub fn last_deletion(root: &str, key: &str) -> String {
     deletions(root, key).pop().unwrap_or_default()
 }
 
-/// The first deletion after the one called `seen`: where a script that was open then has gone.
+/// The first deletion after the one called `seen`: where one that was open then has gone.
 pub fn deletion_since(root: &str, key: &str, seen: &str) -> Option<String> {
     deletions(root, key).into_iter().find(|d| d.as_str() > seen)
 }
@@ -234,7 +234,34 @@ pub fn deletion_since(root: &str, key: &str, seen: &str) -> Option<String> {
 /// The document inside a backup.
 fn backup_file(root: &str, key: &str, name: &str) -> String {
     let at = format!("{}/{name}", backup_dir(root, key));
-    if name.contains(DELETED) { format!("{at}/draft.json") } else { format!("{at}.json") }
+    match name.contains(DELETED) {
+        true if key.contains('/') => format!("{at}/draft.json"),
+        true => format!("{at}/story.json"),
+        false => format!("{at}.json"),
+    }
+}
+
+/// True for a story or a script, which have a folder of their own.
+fn has_folder(key: &str) -> bool {
+    !key.starts_with(['@', '+'])
+}
+
+/// The file that holds a story or script now that it was deleted after `seen`, or at any time without one.
+/// A script may have gone with its whole story.
+fn gone_to(root: &str, key: &str, seen: Option<&str>) -> Option<String> {
+    if let Some((story, id)) = key.split_once('/')
+        && !exists(&key_path(root, story).ok()?)
+    {
+        let file = format!("{}/{}/scripts/{id}/draft.json", backup_dir(root, story), last_deletion(root, story));
+        if exists(&file) {
+            return Some(file);
+        }
+    }
+    let name = match seen {
+        Some(s) => deletion_since(root, key, s),
+        None => Some(last_deletion(root, key)).filter(|d| !d.is_empty()),
+    };
+    name.map(|n| backup_file(root, key, &n))
 }
 
 /// Keeps a copy of `text`. `every` is the least time in seconds between two copies; 0 always keeps one.
@@ -279,28 +306,24 @@ pub fn save_text(root: &str, key: &str, base: &str, mine: &str, every: i64) -> R
     save_open(root, key, base, mine, every, None)?.ok_or_else(gone)
 }
 
-/// Like `save_text`, for a document that has been open for a while. A script that is no longer there is not
-/// made again: the answer is `None`, and what was changed is kept in its backup. `seen` is the script's last
-/// deletion when it was opened, so a new script of the same name is not mistaken for the old one.
+/// Like `save_text`, for a document that has been open for a while. A story or script that is no longer there is
+/// not made again: the answer is `None`, and what was changed is kept in its backup. `seen` is its last
+/// deletion when it was opened, so a new one of the same name is not mistaken for the old one.
 pub fn save_open(root: &str, key: &str, base: &str, mine: &str, every: i64, seen: Option<&str>) -> Res<Option<Saved>> {
     let path = key_path(root, key)?;
-    if let Some((story, _)) = key.split_once('/')
-        && !exists(&key_path(root, story)?)
-    {
-        // Not a deleted script: the whole folder is out of reach, such as a drive that was taken out.
+    let story = key.split('/').next().unwrap_or(key);
+    if has_folder(key) && !exists(&key_path(root, story)?) && last_deletion(root, story).is_empty() {
+        // Not deleted: the whole folder is out of reach, such as a drive that was taken out.
         return refuse(format!("the story {story} is not in the data folder"));
     }
     let _lock = hold(root)?;
     let Ok(mine_v) = serde_json::from_str::<Value>(mine) else { return refuse("not valid JSON") };
     let there = Path::new(&path).try_exists().map_err(io_why(&path))?;
-    if key.contains('/') {
-        let to = match seen {
-            Some(s) => deletion_since(root, key, s),
-            None => Some(last_deletion(root, key)).filter(|d| !d.is_empty()),
-        };
+    if has_folder(key) {
+        let to = gone_to(root, key, seen);
         if !there || seen.is_some() && to.is_some() {
             if serde_json::from_str::<Value>(base).ok().as_ref() != Some(&mine_v) {
-                let kept = to.is_some_and(|b| join(root, key, &backup_file(root, key, &b), base, mine, every).is_ok());
+                let kept = to.is_some_and(|file| join(root, key, &file, base, mine, every).is_ok());
                 if !kept {
                     back_up(root, key, &pretty(&mine_v), 0)?;
                 }
@@ -339,6 +362,12 @@ pub fn create<T: Serialize>(root: &str, key: &str, doc: &T) -> Res<()> {
     let _lock = hold(root)?;
     if exists(&path) {
         return refuse(format!("{key} already exists"));
+    }
+    // A script made while its story is being deleted would leave a folder with no story in it.
+    if let Some((story, _)) = key.split_once('/')
+        && !exists(&key_path(root, story)?)
+    {
+        return no_such(format!("story called {story}"));
     }
     write_doc(&path, &pretty(doc))?;
     if key.starts_with('@') || key.contains('/') { Ok(()) } else { write_order(root, story_ids(root)) }
@@ -488,21 +517,27 @@ pub fn restore_version(root: &str, key: &str, n: u64) -> Res<u64> {
     Ok(kept)
 }
 
-/// Puts a backup back. The document as it was is backed up first. A deleted script comes back whole: the
-/// backup of its deletion becomes the script again, and any other backup of its draft brings the versions along.
+/// Puts a backup back. The document as it was is backed up first. A deleted story or script comes back
+/// whole: the backup of its deletion becomes the folder again, and any older backup brings the rest along.
 pub fn restore_backup(root: &str, key: &str, name: &str) -> Res<()> {
     if !backups(root, key).iter().any(|b| b == name) {
         return refuse(format!("{key} has no backup named {name}"));
+    }
+    if let Some((story, _)) = key.split_once('/')
+        && !exists(&key_path(root, story)?)
+    {
+        return refuse(format!("the story {story} is not there, so bring it back before its scripts"));
     }
     if name.contains(DELETED) {
         return bring_back(root, key, name);
     }
     let old = read_text(&backup_file(root, key, name))?;
     let path = key_path(root, key)?;
-    if key.contains('/') && !exists(&path) {
+    if has_folder(key) && !exists(&path) {
         let whole = last_deletion(root, key);
         if whole.is_empty() || exists(parent(&path)) {
-            return create(root, key, &decode::<Script>(&old).map_err(|e| Refused(format!("{name} does not follow the format: {e}")))?);
+            let why = |e| Refused(format!("{name} does not follow the format: {e}"));
+            return if key.contains('/') { create(root, key, &decode::<Script>(&old).map_err(why)?) } else { create(root, key, &decode::<Story>(&old).map_err(why)?) };
         }
         bring_back(root, key, &whole)?;
     }
@@ -510,44 +545,87 @@ pub fn restore_backup(root: &str, key: &str, name: &str) -> Res<()> {
     Ok(())
 }
 
-// ---- deleting scripts ----
+// ---- deleting stories and scripts ----
 
-/// Deletes a script with all its versions and gives the name of the backup that holds them. The script's folder
-/// moves into the backups in one step, so it is always whole in one place, and stays put when that fails.
+/// Deletes a script with all its versions and gives the name of the backup that holds them.
 pub fn delete_script(root: &str, key: &str) -> Res<String> {
     match key.split('/').count() {
         1 => return refuse(format!("a script is named story/script, not {key}")),
         2 => {}
         _ => return refuse(format!("only a whole script can be deleted, named story/script. Saved versions are never deleted: {key}")),
     }
+    delete(root, key, "script")
+}
+
+/// Deletes a storyboard with its beats and the scripts it still has, and gives the name of the backup that holds them.
+pub fn delete_story(root: &str, id: &str) -> Res<String> {
+    if !valid_id(id) {
+        return refuse(format!("a storyboard is named by its story id, not {id}"));
+    }
+    delete(root, id, "story")
+}
+
+/// The folder moves into the backups in one step, so it is always whole in one place, and stays put when that fails.
+fn delete(root: &str, key: &str, what: &str) -> Res<String> {
     if !exists(&key_path(root, key)?) {
-        return no_such(format!("script called {key}"));
+        return no_such(format!("{what} called {key}"));
     }
     let _lock = hold(root)?;
     set_aside(root, key).map_err(|e| Refused(format!("nothing was deleted, because {key} could not be moved to the backups: {}", e.0)))
 }
 
-/// Moves a script's folder to the backups. The caller holds the lock.
+/// Moves the folder of a story or script to the backups. The caller holds the lock.
 fn set_aside(root: &str, key: &str) -> Res<String> {
     let (path, dir) = (key_path(root, key)?, backup_dir(root, key));
     let first = time_name(now()) + DELETED;
     let free = |n: &String| !exists(&format!("{dir}/{n}"));
     let name = std::iter::once(first.clone()).chain((2..).map(|n| format!("{first} {n}"))).find(free).expect("numbers do not run out");
-    move_dir(parent(&path), &format!("{dir}/{name}"))?;
+    let (from, to) = (parent(&path), format!("{dir}/{name}"));
+    if key.contains('/') {
+        move_dir(from, &to)?;
+        return Ok(name);
+    }
+    // The order as it was goes along, so the story can come back to its place.
+    let note = format!("{from}/{ORDER}");
+    let was = pretty(&Studio { format: 1, stories: story_ids(root) });
+    insist(|| write_whole(&note, was.as_bytes())).map_err(io_why(&note))?;
+    let done = move_dir(from, &to).and_then(|()| write_order(root, story_ids(root)).inspect_err(|_| drop(move_dir(&to, from))));
+    done.inspect_err(|_| drop(fs::remove_file(&note)))?;
     Ok(name)
 }
 
-/// Makes a deletion the script again. A script that has taken its name since goes to the backups whole.
+/// In the folder of a deleted story: the order of all stories just before.
+const ORDER: &str = "order.json";
+
+/// Makes a deletion the story or script again. One that has taken its name since goes to the backups whole.
 fn bring_back(root: &str, key: &str, name: &str) -> Res<()> {
     let (path, dir) = (key_path(root, key)?, backup_dir(root, key));
     let _lock = hold(root)?;
-    let to = parent(&path);
+    let (from, to) = (format!("{dir}/{name}"), parent(&path));
     let other = if exists(to) { Some(set_aside(root, key)?) } else { None };
-    move_dir(&format!("{dir}/{name}"), to).inspect_err(|_| {
+    let place = || if key.contains('/') { Ok(()) } else { put_in_place(root, key).inspect_err(|_| drop(move_dir(to, &from))) };
+    move_dir(&from, to).and_then(|()| place()).inspect_err(|_| {
         if let Some(o) = &other {
             let _ = move_dir(&format!("{dir}/{o}"), to);
         }
     })
+}
+
+/// Lists a story that came back after the nearest story that stood before it, or last when that is not known.
+fn put_in_place(root: &str, id: &str) -> Res<()> {
+    let note = format!("{}/{ORDER}", parent(&key_path(root, id)?));
+    let was = load::<Studio>(&note, ORDER).unwrap_or_default().stories;
+    let mut now = story_ids(root);
+    now.retain(|s| s != id);
+    let at = match was.iter().position(|s| s == id) {
+        Some(i) => was[..i].iter().rev().find_map(|s| now.iter().position(|x| x == s)).map_or(0, |i| i + 1),
+        None => now.len(),
+    };
+    now.insert(at, id.into());
+    write_order(root, now)?;
+    // Left behind, it would only take space.
+    let _ = fs::remove_file(note);
+    Ok(())
 }
 
 fn move_dir(from: &str, to: &str) -> Res<()> {
@@ -555,7 +633,7 @@ fn move_dir(from: &str, to: &str) -> Res<()> {
     insist(|| fs::rename(from, to)).map_err(io_why(from))
 }
 
-/// A script that can be brought back.
+/// A story or script that can be brought back.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Deleted {
     pub doc: String,
@@ -563,19 +641,29 @@ pub struct Deleted {
     pub backup: String,
 }
 
-/// The deleted scripts of a story. One that vanished without a deletion is there with its newest backup.
+/// The deleted stories. Their scripts come back with them, so they are not listed.
+pub fn deleted_stories(root: &str) -> Vec<Deleted> {
+    deleted(root, |key| !key.contains('/'))
+}
+
+/// The deleted scripts of a story that is there.
 pub fn deleted_scripts(root: &str, story: &str) -> Vec<Deleted> {
+    deleted(root, |key| key.split_once('/').is_some_and(|k| k.0 == story))
+}
+
+/// What can be brought back. One that vanished without a deletion is there with its newest backup.
+fn deleted(root: &str, wanted: impl Fn(&str) -> bool) -> Vec<Deleted> {
     let mut out = vec![];
-    for id in names(&format!("{root}/backups")).iter().filter_map(|d| d.strip_prefix(&format!("story.{story}."))) {
-        let key = format!("{story}/{id}");
+    for dir in names(&format!("{root}/backups")) {
+        let Some(key) = dir.strip_prefix("story.").map(|k| k.replace('.', "/")).filter(|k| wanted(k)) else { continue };
         let Ok(path) = key_path(root, &key) else { continue };
         let mut have = deletions(root, &key);
         if have.is_empty() && !exists(&path) {
             have.extend(backups(root, &key).pop());
         }
         for backup in have {
-            let name = load::<Script>(&backup_file(root, &key, &backup), &key).map_or(key.clone(), |s| s.name);
-            out.push(Deleted { doc: key.clone(), name, backup });
+            let name = load::<Value>(&backup_file(root, &key, &backup), &key).ok().and_then(|v| Some(v["name"].as_str()?.to_string()));
+            out.push(Deleted { doc: key.clone(), name: name.unwrap_or(key.clone()), backup });
         }
     }
     out

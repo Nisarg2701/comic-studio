@@ -225,3 +225,173 @@ fn only_a_whole_script_that_exists_is_deleted() {
     }
     assert_eq!(script_files(root, "tram/main"), was);
 }
+
+/// Every file under a folder and what is in it, apart from the lock.
+pub fn all_files(root: &str) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![root.to_string()];
+    while let Some(d) = dirs.pop() {
+        for n in names(&d) {
+            let p = format!("{d}/{n}");
+            if Path::new(&p).is_dir() {
+                dirs.push(p);
+            } else if n != ".lock" {
+                out.insert(p[root.len()..].to_string(), fs::read(&p).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// The files outside the backups.
+fn live_files(root: &str) -> std::collections::BTreeMap<String, Vec<u8>> {
+    all_files(root).into_iter().filter(|(p, _)| !p.starts_with("/backups/")).collect()
+}
+
+/// `two_scripts` between two other stories, listed as a, tram, z, beside a character, a design file and a picture.
+fn three_stories(root: &str) {
+    create(root, "a", &Story::new("a", "A")).unwrap();
+    two_scripts(root);
+    create(root, "z", &Story::new("z", "Z")).unwrap();
+    create(root, "@mira", &Character::new("mira", "Mira")).unwrap();
+    create(root, SHELF, &Shelf::default()).unwrap();
+    write_doc(&format!("{root}/media/x.png"), "picture").unwrap();
+    order_stories(root, ["a", "tram", "z"].map(Into::into).to_vec()).unwrap();
+}
+
+fn listed(root: &str) -> Vec<String> {
+    decode::<Studio>(&read_text(&format!("{root}/studio.json")).unwrap()).unwrap().stories
+}
+
+#[test]
+fn a_deleted_story_comes_back_whole_and_in_its_place() {
+    let t = Temp::new("story-delete");
+    let root = &t.0;
+    three_stories(root);
+    // A script deleted before its story stays a deletion of its own.
+    let other = delete_script(root, "tram/other").unwrap();
+    let was = live_files(root);
+    let backup = delete_story(root, "tram").unwrap();
+    assert_eq!((listed(root), story_ids(root)), (vec!["a".into(), "z".into()], vec!["a".into(), "z".into()]));
+    let kept: std::collections::BTreeMap<_, _> = was.clone().into_iter().filter(|(p, _)| !p.starts_with("/stories/tram/") && p != "/studio.json").collect();
+    let left = live_files(root).into_iter().filter(|(p, _)| p != "/studio.json").collect();
+    assert_eq!(kept, left, "everything else, byte for byte");
+    assert!(!exists(&format!("{root}/stories/tram")));
+    assert_eq!(deleted_stories(root), [Deleted { doc: "tram".into(), name: "Tram".into(), backup: backup.clone() }]);
+
+    // Nothing makes a folder for a story that is not there.
+    assert!(restore_backup(root, "tram/other", &other).is_err_and(|e| e.0.contains("bring it back before its scripts")));
+    assert!(create(root, "tram/new", &Script::new("new", "tram", "New")).is_err());
+    assert!(!exists(&format!("{root}/stories/tram")));
+
+    restore_backup(root, "tram", &backup).unwrap();
+    assert_eq!(live_files(root), was, "beats, scripts, versions and the order, byte for byte");
+    assert!(deleted_stories(root).is_empty());
+    restore_backup(root, "tram/other", &other).unwrap();
+    assert_eq!(script_ids(root, "tram"), ["main", "other"]);
+}
+
+#[test]
+fn a_story_finds_its_place_when_the_others_changed_meanwhile() {
+    for (gone, order, want) in
+        [("tram", vec!["z", "a"], vec!["z", "a", "tram"]), ("a", vec!["z", "tram"], vec!["a", "z", "tram"]), ("z", vec!["tram", "a"], vec!["tram", "z", "a"])]
+    {
+        let t = Temp::new("story-place");
+        let root = &t.0;
+        three_stories(root);
+        let backup = delete_story(root, gone).unwrap();
+        order_stories(root, order.into_iter().map(Into::into).collect()).unwrap();
+        restore_backup(root, gone, &backup).unwrap();
+        assert_eq!(listed(root), want, "{gone}");
+    }
+}
+
+#[test]
+fn a_late_save_goes_to_the_backup_of_a_deleted_story() {
+    let t = Temp::new("story-late");
+    let root = &t.0;
+    three_stories(root);
+    let (story, script) = (load_story(root, "tram").unwrap(), load_script(root, "tram/main").unwrap());
+    let (mut story2, mut script2) = (story.clone(), script.clone());
+    story2.beats[0].action = "Late beat.".into();
+    script2.panels[0].text = "Late panel.".into();
+    let backup = delete_story(root, "tram").unwrap();
+    assert!(save_text(root, "tram", &encode(&story), &encode(&story2), 0).is_err_and(|e| e.0.contains("deleted")));
+    assert!(save_text(root, "tram/main", &encode(&script), &encode(&script2), 0).is_err_and(|e| e.0.contains("deleted")));
+    assert!(!exists(&format!("{root}/stories/tram")));
+    restore_backup(root, "tram", &backup).unwrap();
+    assert_eq!((load_story(root, "tram").unwrap(), load_script(root, "tram/main").unwrap()), (story2, script2));
+}
+
+#[test]
+fn an_older_storyboard_or_one_with_a_taken_name_brings_everything() {
+    let t = Temp::new("story-older");
+    let root = &t.0;
+    three_stories(root);
+    let first = load_story(root, "tram").unwrap();
+    let mut next = first.clone();
+    next.beats[0].action = "Changed.".into();
+    save_text(root, "tram", &encode(&first), &encode(&next), 0).unwrap();
+    let old = backups(root, "tram")[0].clone();
+    let whole = delete_story(root, "tram").unwrap();
+    restore_backup(root, "tram", &old).unwrap();
+    assert_eq!(load_story(root, "tram").unwrap(), first);
+    assert_eq!((script_ids(root, "tram"), version_numbers(root, "tram/main")), (vec!["main".into(), "other".into()], vec![1, 2]));
+
+    // Someone copied another story into the empty place by hand: both are kept whole.
+    assert!(!backups(root, "tram").contains(&whole));
+    let whole = delete_story(root, "tram").unwrap();
+    create(root, "tram", &Story::new("tram", "New")).unwrap();
+    restore_backup(root, "tram", &whole).unwrap();
+    assert_eq!((load_story(root, "tram").unwrap(), deleted_stories(root)[0].name.as_str()), (first, "New"));
+    assert_eq!(listed(root), ["a", "tram", "z"]);
+}
+
+#[test]
+fn no_story_is_deleted_when_the_backup_fails_or_the_name_is_wrong() {
+    let t = Temp::new("story-fails");
+    let root = &t.0;
+    three_stories(root);
+    let was = live_files(root);
+    for (id, says) in [
+        ("none", "there is no story called none"),
+        ("tram/main", "a storyboard is named by its story id"),
+        ("@mira", "a storyboard is named by its story id"),
+        (SHELF, "a storyboard is named by its story id"),
+        ("", "a storyboard is named by its story id"),
+        ("..", "a storyboard is named by its story id"),
+    ] {
+        let why = delete_story(root, id).unwrap_err().0;
+        assert!(why.contains(says), "{id}: {why}");
+    }
+    let held = fs::File::open(format!("{root}/stories/tram/scripts/main/v0001.json")).unwrap();
+    assert!(delete_story(root, "tram").is_err_and(|e| e.0.starts_with("nothing was deleted")));
+    drop(held);
+    assert_eq!(live_files(root), was);
+    fs::remove_dir_all(format!("{root}/backups")).unwrap();
+    fs::write(format!("{root}/backups"), "in the way").unwrap();
+    assert!(delete_story(root, "tram").is_err_and(|e| e.0.starts_with("nothing was deleted")));
+    fs::remove_file(format!("{root}/backups")).unwrap();
+    assert_eq!(live_files(root), was);
+}
+
+#[test]
+fn a_story_stays_when_the_order_cannot_be_written() {
+    let t = Temp::new("story-order-fails");
+    let root = &t.0;
+    three_stories(root);
+    let backup = delete_story(root, "tram").unwrap();
+    // A folder in the place of studio.json refuses every write.
+    let at = format!("{root}/studio.json");
+    let order = fs::read(&at).unwrap();
+    fs::remove_file(&at).unwrap();
+    fs::create_dir(&at).unwrap();
+    assert!(restore_backup(root, "tram", &backup).is_err());
+    assert_eq!((exists(&format!("{root}/stories/tram")), deleted_stories(root).len()), (false, 1));
+    assert!(delete_story(root, "z").is_err_and(|e| e.0.starts_with("nothing was deleted")));
+    assert_eq!(names(&format!("{root}/stories/z")), ["story.json"]);
+    fs::remove_dir(&at).unwrap();
+    fs::write(&at, order).unwrap();
+    restore_backup(root, "tram", &backup).unwrap();
+    assert_eq!(listed(root), ["a", "tram", "z"]);
+}

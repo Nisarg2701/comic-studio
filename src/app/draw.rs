@@ -425,7 +425,11 @@ fn body(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     } else if s.agent {
         agent(ui, s);
     } else if s.blank() {
-        if start(ui, "Your first story", "Begin with one beat, a single instant of the story, or load a beat script you have in Markdown.", "Start a story") {
+        let (title, text) = match s.stories.is_empty() {
+            true => ("Your first story", "Begin with one beat, a single instant of the story, or load a beat script you have in Markdown."),
+            false => ("No story is open", "Choose one on the left, or start a new one. Settings can bring back a deleted storyboard."),
+        };
+        if start(ui, title, text, "Start a story") {
             s.ask(Some(Ask::New(New::Story)));
         }
     } else {
@@ -644,6 +648,10 @@ fn beats_side(ui: &mut Ui, s: &mut State) {
     if btn(ui, "Remove this heading", Btn::Quiet) {
         s.beat_do("drop-section");
     }
+    heading(ui, "Whole storyboard");
+    if btn(ui, "Delete storyboard", Btn::Quiet) {
+        s.ask(Some(Ask::Delete(Kind::Story)));
+    }
 }
 
 // ---- script ----
@@ -766,7 +774,7 @@ fn script_side(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     }
     heading(ui, "Whole script");
     if btn(ui, "Delete script", Btn::Quiet) {
-        s.ask(Some(Ask::Delete));
+        s.ask(Some(Ask::Delete(Kind::Script)));
     }
 }
 
@@ -1690,16 +1698,10 @@ fn settings(ui: &mut Ui, s: &mut State) {
         if let Some(b) = flow(ui, &list) {
             s.ask(Some(Ask::Restore(b)));
         }
-        if !s.deleted.is_empty() {
-            ui.add_space(12.0);
-            heading(ui, &format!("Deleted scripts of {}", s.story.name));
-            para(ui, "Each is kept whole, with all its versions. Choose one to bring it back.", SMALL);
-            let list: Vec<_> = s.deleted.iter().rev().map(|d| (format!("{}, {}", d.name, ago(&d.backup, now())), Btn::Plain, d.clone())).collect();
-            if let Some(d) = flow(ui, &list) {
-                s.ask(Some(Ask::BringBack(d)));
-            }
-        }
+        let title = format!("Deleted scripts of {}", s.story.name);
+        deleted(ui, s, true, &title, "Each is kept whole, with all its versions. Choose one to bring it back.");
     }
+    deleted(ui, s, false, "Deleted storyboards", "Each is kept whole, with its beats and scripts. Choose one to bring it back.");
     ui.add_space(12.0);
     heading(ui, "Work with an agent");
     para(
@@ -1727,6 +1729,21 @@ fn settings(ui: &mut Ui, s: &mut State) {
             cell(ui, 200.0, |ui| para(ui, key, SMALL.of(INK)));
             para(ui, what, SMALL);
         });
+    }
+}
+
+/// The deleted scripts, or the deleted stories, to choose from.
+fn deleted(ui: &mut Ui, s: &mut State, scripts: bool, title: &str, about: &str) {
+    let of = s.deleted.iter().rev().filter(|d| d.doc.contains('/') == scripts);
+    let list: Vec<_> = of.map(|d| (format!("{}, {}", d.name, ago(&d.backup, now())), Btn::Plain, d.clone())).collect();
+    if list.is_empty() {
+        return;
+    }
+    ui.add_space(12.0);
+    heading(ui, title);
+    para(ui, about, SMALL);
+    if let Some(d) = flow(ui, &list) {
+        s.ask(Some(Ask::BringBack(d)));
     }
 }
 
@@ -1773,30 +1790,41 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                     None => {}
                 }
             }
-            Some(Ask::Delete) => {
-                caption(ui, "Delete this script?", title);
+            Some(Ask::Delete(k)) => {
+                let whole = k == Kind::Story;
+                caption(ui, if whole { "Delete this storyboard?" } else { "Delete this script?" }, title);
                 let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
                 let versions = if s.versions.is_empty() { String::new() } else { format!(" and {}", count(s.versions.len(), "saved version")) };
-                para(ui, &format!("{} has {}{versions}.", s.script.name, count(s.script.pages.len(), "page")), PLAIN.of(INK));
-                para(ui, "The beats and the other scripts stay as they are. The whole script goes to the backups first, and Settings can bring it back.", SMALL);
+                let (has, stays) = if whole {
+                    let has = format!("{} has {} and {}.", s.story.name, count(s.story.beats.len(), "beat"), count(s.scripts.len(), "script"));
+                    (has, "Its beats and scripts go with it. Characters, pictures, designs and other stories stay as they are. All of it goes to the backups first, and Settings can bring it back.")
+                } else {
+                    let has = format!("{} has {}{versions}.", s.script.name, count(s.script.pages.len(), "page"));
+                    (has, "The beats and the other scripts stay as they are. The whole script goes to the backups first, and Settings can bring it back.")
+                };
+                para(ui, &has, PLAIN.of(INK));
+                para(ui, stays, SMALL);
                 ui.horizontal(|ui| {
                     let cancel = button(ui, "Cancel", Btn::Main);
-                    let delete = button(ui, "Delete script", Btn::Plain);
+                    let delete = button(ui, if whole { "Delete storyboard" } else { "Delete script" }, Btn::Plain);
                     // Enter means Cancel, until Tab goes to the other one.
                     if !cancel.has_focus() && !delete.has_focus() {
                         cancel.request_focus();
                     }
                     close = cancel.clicked();
                     if delete.clicked() {
-                        s.todo.push(Job::DeleteScript);
+                        s.todo.push(if whole { Job::DeleteStory } else { Job::DeleteScript });
                     }
                 });
             }
             Some(Ask::BringBack(d)) => {
-                caption(ui, "Bring this script back?", title);
-                para(ui, &format!("{} returns as it was {}, with the versions its backup holds.", d.name, ago(&d.backup, now())), PLAIN.of(SOFT));
-                if let Some(c) = s.scripts.iter().find(|c| c.key == d.doc) {
-                    para(ui, &format!("It takes the place of {}, which goes to the deleted scripts whole.", c.name), PLAIN.of(INK));
+                let script = d.doc.contains('/');
+                caption(ui, if script { "Bring this script back?" } else { "Bring this storyboard back?" }, title);
+                let with = if script { "the versions" } else { "the scripts" };
+                para(ui, &format!("{} returns as it was {}, with {with} its backup holds.", d.name, ago(&d.backup, now())), PLAIN.of(SOFT));
+                if let Some(c) = s.stories.iter().chain(&s.scripts).find(|c| c.key == d.doc) {
+                    let to = if script { "scripts" } else { "storyboards" };
+                    para(ui, &format!("It takes the place of {}, which goes to the deleted {to} whole.", c.name), PLAIN.of(INK));
                 }
                 match flow(ui, &[("Bring back", Btn::Main, true), ("Cancel", Btn::Quiet, false)]) {
                     Some(true) => s.todo.push(Job::BringBack(d)),
@@ -1804,8 +1832,8 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                     None => {}
                 }
             }
-            Some(Ask::Gone(name, words)) => {
-                caption(ui, "This script was deleted", title);
+            Some(Ask::Gone(k, name, words)) => {
+                caption(ui, if k == Kind::Story { "This storyboard was deleted" } else { "This script was deleted" }, title);
                 para(ui, &format!("{name} was deleted outside this window, so it was closed."), PLAIN.of(INK));
                 let kept = if words { "What you had just typed is kept with it in the backups. " } else { "" };
                 para(ui, &format!("{kept}Settings can bring it back."), SMALL);

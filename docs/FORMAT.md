@@ -11,6 +11,7 @@ characters/NAME.json                            a character sheet
 designs.json                                    the studio's designs, for every script
 media/HASH.jpg, HASH.png                        pictures, named by their content
 backups/                                        copies made by the app
+backups/story.STORY/TIME deleted/               a deleted storyboard: its beats, scripts and versions, as they were
 backups/story.STORY.SCRIPT/TIME deleted/        a deleted script: its draft and versions, as they were
 conflicts/                                      words that lost when two writers changed the same place
 cache/                                          small copies of photos; safe to delete
@@ -75,6 +76,12 @@ A version is `number`, `name`, `created` in UTC, and the whole `script`.
 - `info` lists what can come back under `deleted`, with the `doc` and `backup` that `restore` takes.
 - A script that was deleted while someone had it open is not made again by their next save. Their unsaved words are joined into the draft in the backup.
 - A single saved version cannot be deleted.
+
+**Deleting a storyboard**: `story-delete` moves the story's whole folder, the beats and every script it still has, into its backups in one step, in the same way. The story leaves the order in `studio.json`; characters, media, designs and other stories do not change.
+- The order as it was goes along as `order.json`. `restore` puts the story back after the nearest story that stood before it, and takes that file away again. An older backup of the beats can be put back too, and brings the scripts of the last deletion with it.
+- `info` lists the story under `deleted`. Scripts deleted earlier are backups of their own: they are listed again, and can come back, once their story is there.
+- Its id is not given to a new story, so the backups of two stories never mix.
+- An open window closes the story and does not make it again. Unsaved words, in the beats and in the open script, are joined into the backup.
 
 A character is `format`, `id`, `name`, `title`, `aliases`, `intro`, `sections` (`id`, `title`, `text`) and `photos` (`file` in media, `caption`). A character appears in a beat or panel when its id is listed, or when its name or an alias speaks there or stands in the text.
 
