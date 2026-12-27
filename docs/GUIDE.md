@@ -4,6 +4,8 @@ Start `ComicStudio.exe`. The first time, choose a folder for your stories. Every
 
 The name at the top left is the open story. Press it to choose another or start a new one; everything under it, from **Beats** to **Versions**, belongs to that story.
 
+To let go of the chosen beat, panel or balloon, click empty space beside it, click its number again, or press Esc. While you are typing, the first Esc only stops the typing. Your words stay either way.
+
 ## Beats
 Write what happens. Press Tab, or **Add dialogue** on the right, to say who speaks: `MIRA: Hello?`, `SFX: BOOM`, `CAPTION: Later.` Tab moves on, Ctrl+Enter starts the next beat. On the right you can split at the cursor, merge, reorder, say who is present, and start an act or part. The strip at the top shows the pace: taller bars hold more words, blue is speech, pink is sound, yellow is where you are. Click a bar to go there.
 

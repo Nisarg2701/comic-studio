@@ -318,6 +318,86 @@ fn a_balloon_and_a_pencil_follow_the_mouse() {
 }
 
 #[test]
+fn what_is_chosen_can_be_let_go() {
+    let t = sample("unpick");
+    let mut w = Screenless::open(&t.0);
+    let last = |w: &Screenless, kind: &str| w.seen.iter().filter(|(n, r)| n.starts_with(kind) && r.width() > 300.0).map(|x| x.1).next_back().unwrap();
+    let hit = |w: &mut Screenless, p: Pos2, wait: f64| {
+        w.time += wait;
+        w.press(p, true);
+        w.press(p, false);
+        w.frame(vec![]);
+        w.frame(vec![]);
+    };
+    for (screen, kind) in [(Screen::Beats, "Beat "), (Screen::Script, "Panel ")] {
+        w.s.go(screen);
+        w.frame(vec![]);
+        w.frame(vec![]);
+        let chosen = |w: &Screenless| if screen == Screen::Beats { w.s.beat.clone() } else { w.s.panel.clone() };
+        let first = |w: &Screenless| w.seen.iter().find(|(n, r)| *n == format!("{kind}1") && r.width() > 400.0).unwrap().1.min + egui::vec2(20.0, 20.0);
+        let before = (w.s.text_of(Kind::Story), w.s.text_of(Kind::Script));
+
+        // Its number again. A double click only chooses.
+        let p = first(&w);
+        hit(&mut w, p, 1.0);
+        assert!(!chosen(&w).is_empty());
+        let p = first(&w);
+        hit(&mut w, p, 1.0);
+        assert_eq!(chosen(&w), "");
+        let p = first(&w);
+        hit(&mut w, p, 1.0);
+        hit(&mut w, p, 0.0);
+        assert!(!chosen(&w).is_empty());
+
+        // Empty ground, left of everything.
+        let ground = pos2(last(&w, kind).min.x - 8.0, 400.0);
+        hit(&mut w, ground, 1.0);
+        assert_eq!(chosen(&w), "");
+
+        // Escape stops the typing first, and the words stay.
+        let p = first(&w);
+        hit(&mut w, p, 1.0);
+        let id = chosen(&w);
+        w.s.edit(spot(if screen == Screen::Beats { "beat.action" } else { "panel.text" }, &id));
+        w.frame(vec![]);
+        w.frame(vec![]);
+        w.key(Key::Escape, Modifiers::NONE);
+        assert_eq!((chosen(&w), w.s.ed.spot.name), (id, ""));
+        w.key(Key::Escape, Modifiers::NONE);
+        assert_eq!(chosen(&w), "");
+        assert_eq!((w.s.text_of(Kind::Story), w.s.text_of(Kind::Script)), before);
+    }
+
+    // On a page: the line, then the panel. Beside the page lets go of both.
+    w.s.go(Screen::Boards);
+    let q = w.s.script.panels.iter().find(|q| !q.lines.is_empty()).unwrap().clone();
+    w.s.pick_page(&q.page);
+    (w.s.panel, w.s.line) = (q.id.clone(), Some(0));
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!((w.s.panel.as_str(), w.s.line), (q.id.as_str(), None));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(w.s.panel, "");
+    (w.s.panel, w.s.line) = (q.id, Some(0));
+    w.frame(vec![]);
+    let page = last(&w, "Page ");
+    hit(&mut w, pos2(page.min.x - 12.0, page.center().y), 1.0);
+    assert_eq!((w.s.panel.as_str(), w.s.line), ("", None));
+
+    // An open menu takes Escape for itself.
+    w.s.go(Screen::Beats);
+    w.s.beat = w.s.story.beats[0].id.clone();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    w.click("Story: Night Tram");
+    assert!(egui::Popup::is_any_open(&w.ctx));
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!egui::Popup::is_any_open(&w.ctx));
+    assert_ne!(w.s.beat, "");
+}
+
+#[test]
 fn an_agent_change_shows_up_while_the_window_is_open() {
     let t = sample("outside");
     let mut w = Screenless::open(&t.0);

@@ -192,6 +192,10 @@ pub fn draw(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     }
     let board = !s.agent && !s.blank() && s.screen == Screen::Boards && !s.on.contains(&Switch::Spreads);
     CentralPanel::default().frame(framed(GROUND).outer_margin(pad(0, GUTTER, GUTTER, GUTTER))).show(ui, |ui| {
+        // Everything drawn after this lies on top, so only a click on empty ground gets here.
+        if ui.interact(ui.max_rect(), ui.scope_id().with("ground"), Sense::CLICK).clicked() && !s.agent {
+            s.unpick();
+        }
         if board {
             Frame::new().inner_margin(pad(20, 20, 14, 14)).show(ui, |ui| boards(ui, s, shots));
             return;
@@ -553,7 +557,8 @@ fn entry(ui: &mut Ui, id: &str, label: &str, number: &str, on: bool, add: impl F
     if on {
         outline(ui, out.rect, 2.0, PAPER);
     }
-    out.clicked()
+    // The second half of a double click does not undo the first.
+    out.clicked() && !(on && (out.double_clicked() || out.triple_clicked()))
 }
 
 /// The dialogue of the chosen beat or panel. Without any, its field is there only while someone writes in it.
@@ -590,7 +595,7 @@ fn beats(ui: &mut Ui, s: &mut State) {
             }
         });
         if picked {
-            s.pick_beat(&b.id);
+            if on { s.unpick() } else { s.pick_beat(&b.id) }
         }
     }
     if none {
@@ -726,7 +731,7 @@ fn script(ui: &mut Ui, s: &mut State) {
             }
         });
         if picked {
-            s.pick_panel(&q.id);
+            if me { s.unpick() } else { s.pick_panel(&q.id) }
         }
     }
     ui.add_space(10.0);

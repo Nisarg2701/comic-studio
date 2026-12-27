@@ -499,8 +499,18 @@ pub fn keys(s: &mut State, ctx: &egui::Context) {
             s.tab();
         }
     }
-    if press(M::NONE, Key::Escape) {
-        s.leave();
+    // One step out at a time: an open menu closes itself, then the question, the typing, the line, the beat or panel.
+    if !egui::Popup::is_any_open(ctx) && press(M::NONE, Key::Escape) {
+        // egui has already taken the keyboard from the field.
+        let typing = !s.ed.spot.name.is_empty() && ctx.memory(|m| m.had_focus_last_frame(id));
+        if s.ask.is_some() || typing || s.agent {
+            s.leave();
+        } else if s.screen == Screen::Boards && s.line.is_some() {
+            s.leave();
+            s.line = None;
+        } else {
+            s.unpick();
+        }
         s.ask = None;
         ctx.memory_mut(|m| m.surrender_focus(id));
     }

@@ -724,6 +724,21 @@ impl State {
         self.rev += 1;
     }
 
+    /// Leaves no beat, panel or line chosen on the screen that is open.
+    pub fn unpick(&mut self) {
+        self.leave();
+        self.drag = Drag::None;
+        match self.screen {
+            Screen::Beats => self.beat.clear(),
+            Screen::Script | Screen::Boards => {
+                self.panel.clear();
+                self.line = None;
+            }
+            _ => return,
+        }
+        self.rev += 1;
+    }
+
     pub fn toggle(&mut self, x: Switch) {
         if !self.on.remove(&x) {
             self.on.insert(x);
