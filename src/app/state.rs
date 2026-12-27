@@ -109,6 +109,17 @@ pub struct Item {
     pub name: String,
 }
 
+/// A backup of the open storyboard: what is in it, how many beats differ from now, and how many copies were made
+/// right after it.
+#[derive(Clone)]
+pub struct Kept {
+    pub name: String,
+    pub beats: usize,
+    pub words: usize,
+    pub differ: usize,
+    pub more: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Job {
     Load(String),
@@ -130,6 +141,8 @@ pub enum Job {
     Compare(u64),
     Restore(u64),
     RestoreBackup(String),
+    /// Reads what Settings can bring back.
+    Backups,
     DeleteStory,
     DeleteScript,
     BringBack(Deleted),
@@ -176,6 +189,8 @@ pub enum Switch {
     Bare,
     Done,
     Photos,
+    /// Every backup in Settings, not one for each stretch of work.
+    Copies,
 }
 
 #[derive(Default)]
@@ -223,7 +238,9 @@ pub struct State {
     pub versions: Vec<(u64, String, String)>,
     /// A page being sharpened for print, which takes about half a minute.
     pub printing: Option<std::thread::JoinHandle<Res<String>>>,
-    pub old_backups: Vec<String>,
+    /// Earlier states of the open storyboard, newest first, and how many copies there are in all.
+    pub copies: Vec<Kept>,
+    pub copies_all: usize,
     /// The deleted stories, and the deleted scripts of the open one.
     pub deleted: Vec<Deleted>,
     pub compared: u64,
@@ -238,6 +255,8 @@ pub struct State {
     pub agent_rev: u64,
     /// Scrolls the main part back to the top.
     pub to_top: bool,
+    /// Scrolls to this section of the character sheet.
+    pub to_part: String,
 }
 
 impl Default for Story {
@@ -650,7 +669,8 @@ impl State {
             self.edit(spot("find", ""));
         }
         if x == Screen::Settings {
-            self.todo.push(Job::Check);
+            self.on.remove(&Switch::Copies);
+            self.todo.extend([Job::Backups, Job::Check]);
         }
     }
 
@@ -757,7 +777,8 @@ impl State {
         self.story = Story::default();
         self.stories.retain(|x| x.key != key);
         self.scripts.clear();
-        self.old_backups.clear();
+        self.copies.clear();
+        self.copies_all = 0;
         self.deleted.retain(|d| !d.doc.contains('/'));
         let of_it = |t: &Step| t.key.split('/').next() == Some(&key);
         self.undo.retain(|t| !of_it(t));

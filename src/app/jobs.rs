@@ -20,6 +20,31 @@ fn opened(key: &str, text: String, stamp: i64) -> Open {
     Open { key: key.into(), base: text, stamp, ..Open::default() }
 }
 
+/// What is in the backups of a story, newest first. An agent makes many copies in a row, so unless `every` is asked
+/// for, copies less than ten minutes apart are shown as the first of them: how it was before that stretch of work.
+fn kept(root: &str, key: &str, now: &Story, names: Vec<String>, every: bool) -> Vec<Kept> {
+    let mut runs: Vec<(String, usize)> = vec![];
+    let mut last = i64::MIN;
+    for name in names {
+        let at = time_secs(&name).unwrap_or(last);
+        match runs.last_mut().filter(|_| !every && at.saturating_sub(last) < BACKUP_EVERY) {
+            Some(run) => run.1 += 1,
+            None => runs.push((name, 0)),
+        }
+        last = at;
+    }
+    let same = |a: &Beat, b: &Beat| a.action == b.action && show_lines(&a.lines) == show_lines(&b.lines);
+    let look = |(name, more): (String, usize)| {
+        let old: Story = decode(&read_backup(root, key, &name).ok()?).ok()?;
+        let is_in = |s: &Story, b: &Beat| s.beats.iter().any(|x| x.id == b.id && same(x, b));
+        let gone = now.beats.iter().filter(|b| !old.beats.iter().any(|x| x.id == b.id)).count();
+        let differ = old.beats.iter().filter(|b| !is_in(now, b)).count() + gone;
+        let words = old.beats.iter().map(|b| count_words(&b.action) + lines_words(&b.lines)).sum();
+        Some(Kept { name, beats: old.beats.len(), words, differ, more })
+    };
+    runs.into_iter().rev().take(if every { usize::MAX } else { 12 }).filter_map(look).collect()
+}
+
 impl State {
     /// Opens a data folder: the first story, its first script, and everyone in it.
     pub fn open_root(&mut self, dir: &str) {
@@ -135,9 +160,15 @@ impl State {
     fn read_backups(&mut self) {
         let (root, story) = (&self.root, &self.story_file.key);
         self.deleted = deleted_stories(root);
-        self.old_backups = backups(root, story);
+        let mut names = backups(root, story);
         // A whole deleted story is not an earlier state of this one.
-        self.old_backups.retain(|b| !self.deleted.iter().any(|d| d.doc == *story && d.backup == *b));
+        names.retain(|b| !self.deleted.iter().any(|d| d.doc == *story && d.backup == *b));
+        self.copies_all = names.len();
+        self.copies.clear();
+        // Reading them all takes a moment, so only where they are shown.
+        if self.screen == Screen::Settings {
+            self.copies = kept(root, story, &self.story, names, self.on.contains(&Switch::Copies));
+        }
         self.deleted.extend(deleted_scripts(root, story));
     }
 
@@ -418,6 +449,7 @@ impl State {
                 s.read_versions();
                 s.say(if kept == 0 { "The draft is already the same".into() } else { format!("Back to version {n}. The draft before is version {kept}.") });
             }
+            Job::Backups => s.read_backups(),
             Job::RestoreBackup(b) => {
                 s.ask = None;
                 s.save_all();

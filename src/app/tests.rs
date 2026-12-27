@@ -565,6 +565,7 @@ fn a_storyboard_is_deleted_and_brought_back_from_the_window() {
     freeze(root, "night-tram/main", "First").unwrap();
     let before = files(root, "backups");
     let mut w = Screenless::open(root);
+    w.click("Story: alone");
     w.click("Night Tram");
     w.click("Delete storyboard");
     let says = format!("Night Tram has {} beats and 1 script.", w.s.story.beats.len());
@@ -632,6 +633,7 @@ fn a_storyboard_deleted_elsewhere_closes_and_is_not_made_again() {
         let t = three(name);
         let root = &t.0;
         let mut w = Screenless::open(root);
+        w.click("Story: alone");
         w.click("Night Tram");
         w.click("Script");
         if typing {
@@ -691,4 +693,112 @@ fn tab_and_enter_delete_what_the_question_asks() {
         w.key(Key::Enter, Modifiers::NONE);
         assert!(w.s.note.ends_with("is deleted. Settings can bring it back."), "{label}: {:?} {}", w.s.ask, w.s.note);
     }
+}
+
+impl Screenless {
+    fn shows(&self, name: &str) -> bool {
+        self.seen.iter().any(|(n, _)| n == name)
+    }
+}
+
+#[test]
+fn the_side_panel_belongs_to_the_story_chosen_at_its_top() {
+    let t = three("choose-story");
+    let mut w = Screenless::open(&t.0);
+    assert!(!w.shows("Night Tram") && !w.shows("zoo") && !w.shows("Script"));
+    w.click("Story: alone");
+    w.click("Night Tram");
+    assert_eq!(w.s.story_file.key, "night-tram");
+    // The list has closed, and the panel holds what this story has.
+    assert!(!w.shows("zoo") && w.shows("Script") && w.shows("Boards"));
+    w.click("Story: Night Tram");
+    w.click("+ New story");
+    assert_eq!(w.s.ask, Some(Ask::New(New::Story)));
+}
+
+#[test]
+fn the_box_for_dialogue_waits_until_it_is_wanted() {
+    let t = sample("dialogue");
+    let mut w = Screenless::open(&t.0);
+    for (screen, name) in [("Beats", "beat.lines"), ("Script", "panel.lines")] {
+        w.click(screen);
+        w.click(if screen == "Beats" { "Add beat" } else { "Add panel" });
+        let id = if screen == "Beats" { w.s.beat.clone() } else { w.s.panel.clone() };
+        assert!(w.s.value(&spot(name, &id)).is_empty());
+        let boxes = |w: &Screenless| w.ctx.read_response(super::widgets::field_id(&spot(name, &id))).is_some();
+        w.s.leave();
+        w.ctx.memory_mut(|m| m.stop_text_input());
+        w.frame(vec![]);
+        w.frame(vec![]);
+        assert!(!boxes(&w), "{screen}");
+        w.click("Add dialogue");
+        assert!(boxes(&w), "{screen}");
+        w.write("MIRA: Hello?");
+        w.s.leave();
+        w.ctx.memory_mut(|m| m.stop_text_input());
+        w.frame(vec![]);
+        w.frame(vec![]);
+        assert!(boxes(&w) && w.s.value(&spot(name, &id)) == "MIRA: Hello?", "{screen}");
+    }
+}
+
+#[test]
+fn a_character_sheet_is_read_formatted_and_edited_as_typed() {
+    let t = sample("reading");
+    let text = "**[P]** Tall.\n\n| Who | Now |\n|---|---|\n| Tam | *gone* |\n\n- a cap";
+    let mut c = Character::new("mira", "Mira");
+    c.sections = vec![Note { id: "s-1".into(), title: "Looks".into(), text: text.into() }, Note { id: "s-2".into(), title: "Voice".into(), text: "Low.".into() }];
+    save_character(&t.0, &c);
+    let mut w = Screenless::open(&t.0);
+    w.click("Characters");
+    w.click("Mira");
+    let before = files(&t.0, "backups");
+    assert!(w.shows("Tam") && w.shows("a cap") && !w.shows(text));
+    // Every text starts at the same edge.
+    let left = |w: &Screenless, n: &str| w.seen.iter().find(|x| x.0 == n).unwrap().1.min.x;
+    assert_eq!(left(&w, "Edit Looks"), left(&w, "Edit Voice"));
+    w.click("Edit Looks");
+    assert_eq!((w.s.ed.spot.clone(), w.s.ed.text.as_str()), (spot("part.text", "s-1"), text));
+    w.write("!");
+    w.s.leave();
+    w.ctx.memory_mut(|m| m.stop_text_input());
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.shows("a cap!"));
+    assert!(w.s.save_all());
+    assert_eq!(files(&t.0, "backups").len(), before.len());
+    assert_eq!(load_character(&t.0, "@mira").unwrap().sections[0].text, format!("{text}!"));
+}
+
+fn save_character(root: &str, c: &Character) {
+    std::fs::write(format!("{root}/characters/mira.json"), encode(c)).unwrap();
+}
+
+#[test]
+fn settings_shows_copies_as_stretches_of_work() {
+    let t = sample("copies");
+    let root = &t.0;
+    let mut old = load_story(root, "night-tram").unwrap();
+    let dir = format!("{root}/backups/story.night-tram");
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = now() - 3 * 86400;
+    // Five changes in a row by an agent, then one a day later.
+    for n in 0..5 {
+        std::fs::write(format!("{dir}/{}.json", time_name(start + n * 60)), encode(&old)).unwrap();
+    }
+    old.beats[0].action = "Something else.".into();
+    old.beats.pop();
+    std::fs::write(format!("{dir}/{}.json", time_name(start + 86400)), encode(&old)).unwrap();
+    let mut w = Screenless::open(root);
+    w.click("Settings");
+    let got: Vec<_> = w.s.copies.iter().map(|k| (k.name.clone(), k.differ, k.more)).collect();
+    assert_eq!(got, [(time_name(start + 86400), 2, 0), (time_name(start), 0, 4)]);
+    w.click("Show every copy (6)");
+    assert_eq!(w.s.copies.len(), 6);
+    w.click("Show fewer");
+    let row = w.seen.iter().find(|(n, _)| n.contains("2 beats different from now")).unwrap().0.clone();
+    w.click(&row);
+    w.click("Go back");
+    assert_eq!(w.s.story.beats[0].action, "Something else.");
+    assert!(w.s.copies_all > 6 || !w.s.copies.is_empty(), "the beats of a moment ago are kept");
 }

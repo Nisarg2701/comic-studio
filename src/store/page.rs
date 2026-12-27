@@ -280,12 +280,9 @@ impl Canvas {
             let at = (0..n).map(|i| (i as f64 * std::f64::consts::TAU / n as f64).sin_cos());
             at.flat_map(|(s, c)| turned(&word, mid, 0.0, (width * c + from, width * s + from))).collect()
         };
-        if let Some(c) = d.color("spark").filter(|_| d.effect == "glow") {
-            // Many faint rings of many copies: fewer leave steps that show on dark art.
-            for i in (1..=14).rev() {
-                self.shade(&copies(32, d.width as f64 * k + i as f64 * l.size * 0.0225 * d.power as f64 / 100.0 * k, 0.0), 0.117, |_| c);
-            }
-        }
+        let skin = Surface::new(l, d, &word, k, &|t, f| fonts.width(t, f));
+        let shade = |on: &mut Canvas, part| skin.iter().for_each(|s| s.draw(on, part));
+        shade(self, Part::Behind);
         self.layers(&layers, Part::Behind, edge, k);
         let width = d.width as f64 * k;
         if let Some(c) = d.color("shadow") {
@@ -299,6 +296,8 @@ impl Canvas {
         let (top, low) = word.iter().flatten().fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p.1), m.1.max(p.1)));
         let fade = d.color("fade").unwrap_or(front);
         self.shade(&word, 1.0, |y| mix(front, fade, ((y as f64 - top) / (low - top).max(1.0)).clamp(0.0, 1.0)));
+        shade(self, Part::Word);
+        shade(self, Part::Front);
         self.layers(&layers, Part::Front, edge, k);
     }
 
@@ -306,6 +305,10 @@ impl Canvas {
         for x in all.iter().filter(|x| x.part == part) {
             if x.edge > 0.0 {
                 self.rim(&x.loops, false, x.edge * 2.0 * k, edge);
+            }
+            if x.seen < 1.0 {
+                self.shade(&x.loops, x.seen, |_| x.color);
+                continue;
             }
             // One by one, so shapes that overlap never cut holes in each other.
             x.loops.iter().for_each(|l| self.fill(std::slice::from_ref(l), x.color));

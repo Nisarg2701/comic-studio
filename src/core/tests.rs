@@ -477,7 +477,9 @@ fn a_design_with_wild_numbers_still_has_a_shape() {
                         let line = Line { design: "d".into(), ..Line::new("SFX", "", "B!") };
                         let l = letters(&[line], r, std::slice::from_ref(&d), &half).remove(0);
                         let all = effect(&l, l.look.as_ref().unwrap(), &half);
-                        assert_eq!(all.is_empty(), ["none", "glow", "nonsense"].contains(x), "{x}");
+                        // The rest is drawn point by point, in `Surface`.
+                        let shapes = ["fire", "blast", "lightning", "dust", "wind", "ice", "drip", "crack", "stone", "metal", "glow", "magic", "rings"];
+                        assert_eq!(!all.is_empty(), shapes.contains(x), "{x}");
                         assert!(all.iter().flat_map(|a| &a.loops).flatten().all(|p| p.0.is_finite() && p.1.is_finite() && p.0.abs() < 50000.0), "{x} {n}");
                     }
                     d.effect.clear();
@@ -539,4 +541,31 @@ fn words_follow_a_gold_band() {
     assert_eq!(out.get_pixel(150, 20), &dark);
     assert!(letter_band(&p, &[1.0; 4], 2, [0, 0, 300, 60], 0.6).is_err(), "there is no band up there");
     assert!(letter_band(&p, &[0.0; 4], 2, [0, 0, 300, 200], 0.6).is_err(), "there are no words");
+}
+
+#[test]
+fn a_character_sheet_reads_as_a_page() {
+    let one = |t: &str, s: Style| vec![(t.to_string(), s)];
+    let text = "### Now\n**[P #1]** Tall, *not* old.\n\n\n- one\n  - two\n3. three\n\n| Who | Now |\n|---|:-:|\n| **Mira** | a | more |\n| Tam |\nafter";
+    let want = vec![
+        Block::Head(one("Now", Style::Plain)),
+        Block::Text(vec![("P #1".into(), Style::Mark), (" Tall, ".into(), Style::Plain), ("not".into(), Style::Italic), (" old.".into(), Style::Plain)]),
+        Block::Gap,
+        Block::Item(String::new(), 0, one("one", Style::Plain)),
+        Block::Item(String::new(), 1, one("two", Style::Plain)),
+        Block::Item("3.".into(), 0, one("three", Style::Plain)),
+        Block::Gap,
+        Block::Table(vec![
+            vec![one("Who", Style::Plain), one("Now", Style::Plain), vec![]],
+            vec![one("Mira", Style::Bold), one("a", Style::Plain), one("more", Style::Plain)],
+            vec![one("Tam", Style::Plain), vec![], vec![]],
+        ]),
+        Block::Text(one("after", Style::Plain)),
+    ];
+    assert_eq!(blocks(text), want);
+    // Signs that mark nothing stay as they were typed, and no text is lost.
+    for plain in ["2 * 3 * 4", "a_b_c", "**", "****", "*", "`", "a ** b", "| no table", "5.5 km", "\u{0a97}*", "[P]"] {
+        let all: String = runs(plain).into_iter().map(|r| r.0).collect();
+        assert_eq!(all, plain);
+    }
 }

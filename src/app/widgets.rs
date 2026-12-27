@@ -2,6 +2,7 @@
 //! and process inks that each mean one thing: cyan is speech, magenta is sound, yellow is where you are.
 
 use super::state::*;
+use crate::core::{Block, Runs, Style, blocks};
 use eframe::egui;
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::{
@@ -362,6 +363,125 @@ pub fn edit_box(ui: &mut Ui, s: &mut State, p: Spot, look: Look, boxed: bool, hi
         out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(text.chars().count()))));
         out.state.store(ui.ctx(), id);
     }
+}
+
+/// A formatted text, `w` wide.
+fn rich_job(runs: &Runs, base: Look, w: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = w;
+    for (text, style) in runs {
+        let mut f = match style {
+            Style::Bold => Look { font: Font::Bold, ..base.of(INK) }.format(),
+            Style::Mark => Look { size: 11.5, ..base.of(DIM) }.format(),
+            _ => base.format(),
+        };
+        f.italics = *style == Style::Italic;
+        job.append(text, 0.0, f);
+    }
+    job
+}
+
+/// Markdown as a page to read.
+pub fn rich(ui: &mut Ui, text: &str) {
+    let say = |ui: &mut Ui, runs: &Runs, look: Look| {
+        let w = ui.available_width();
+        ui.add(Label::new(rich_job(runs, look, w)).wrap());
+    };
+    ui.spacing_mut().item_spacing.y = 4.0;
+    for b in blocks(text) {
+        match b {
+            Block::Gap => ui.add_space(6.0),
+            Block::Head(r) => {
+                ui.add_space(6.0);
+                say(ui, &r, PLAIN.size(16.0, 22.0).head());
+            }
+            Block::Text(r) => say(ui, &r, PLAIN),
+            Block::Item(sign, deep, r) => {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(deep.min(4) as f32 * 18.0);
+                    cell(ui, if sign.is_empty() { 16.0 } else { 24.0 }, |ui| {
+                        if sign.is_empty() {
+                            let (r, _) = ui.allocate_exact_size(vec2(5.0, PLAIN.lh), Sense::hover());
+                            ui.painter().rect_filled(Rect::from_center_size(r.center(), vec2(5.0, 5.0)), 0.0, MUTED);
+                        } else {
+                            para(ui, &sign, PLAIN.of(MUTED));
+                        }
+                    });
+                    let w = ui.available_width();
+                    cell(ui, w, |ui| say(ui, &r, PLAIN));
+                });
+            }
+            Block::Table(rows) => table(ui, &rows),
+        }
+    }
+}
+
+/// A table whose columns are as wide as their words need, and share what is left when that is too much.
+fn table(ui: &mut Ui, rows: &[Vec<Runs>]) {
+    const GAP: f32 = 22.0;
+    let n = rows[0].len().max(1);
+    let all = ui.available_width() - GAP * (n - 1) as f32;
+    let look = |i: usize| if i == 0 { LABEL } else { PLAIN };
+    let need = |ui: &Ui, c: usize| {
+        let one = |(i, r): (usize, &Vec<Runs>)| ui.fonts_mut(|f| f.layout_job(rich_job(&r[c], look(i), f32::INFINITY))).size().x + 1.0;
+        rows.iter().enumerate().map(one).fold(24.0, f32::max)
+    };
+    let need: Vec<f32> = (0..n).map(|c| need(ui, c)).collect();
+    // Narrow columns keep what they need; the wide ones divide the rest.
+    let mut share = all / n as f32;
+    for _ in 0..n {
+        let small: Vec<f32> = need.iter().copied().filter(|w| *w <= share).collect();
+        if small.len() == n {
+            break;
+        }
+        share = (all - small.iter().sum::<f32>()) / (n - small.len()) as f32;
+    }
+    let wide = |w: f32| if w <= share { w } else { share.max(24.0) };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
+        for (i, r) in rows.iter().enumerate() {
+            let row = ui.horizontal_top(|ui| {
+                for (c, runs) in r.iter().enumerate() {
+                    cell(ui, wide(need[c]), |ui| {
+                        ui.add_space(5.0);
+                        let first = if i > 0 && c == 0 { Look { font: Font::Bold, ..look(i) } } else { look(i) };
+                        let w = ui.available_width();
+                        ui.add(Label::new(rich_job(runs, first, w)).wrap());
+                        ui.add_space(6.0);
+                    });
+                }
+            });
+            let r = row.response.rect;
+            ui.painter().hline(
+                r.min.x..=r.min.x + need.iter().map(|w| wide(*w)).sum::<f32>() + GAP * (n - 1) as f32,
+                r.max.y,
+                Stroke::new(1.0, if i == 0 { EDGE } else { CONTROL }),
+            );
+        }
+    });
+}
+
+/// A long text to read, and to edit as it was typed once it is clicked.
+pub fn reading(ui: &mut Ui, s: &mut State, p: Spot, name: &str, hint: &str) {
+    let text = s.value(&p);
+    if text.trim().is_empty() || writing(ui, s, &p) {
+        return edit_box(ui, s, p, PLAIN, false, hint);
+    }
+    // The words line up with what stands above and below; only the ground under the mouse reaches further out.
+    let wide = ui.available_rect_before_wrap().expand2(vec2(9.0, 0.0));
+    let mut page = ui.new_child(UiBuilder::new().max_rect(wide));
+    let read = block(&mut page, ("read", &p), &format!("Edit {name}"), NONE, RAISED, Margin::symmetric(9, 6), |ui| rich(ui, &text));
+    // Only the inner part counts, or every text would push what follows it further out.
+    ui.advance_cursor_after_rect(page.min_rect().expand2(vec2(-9.0, 0.0)));
+    if read.clicked() {
+        s.edit(p);
+    }
+}
+
+/// Whether someone is writing in this field, or about to.
+pub fn writing(ui: &Ui, s: &State, p: &Spot) -> bool {
+    s.ed.spot == *p && (s.ed.focus || ui.memory(|m| m.has_focus(field_id(p))))
 }
 
 /// The keys that work everywhere, taken before any field sees them.

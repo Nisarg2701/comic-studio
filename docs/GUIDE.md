@@ -2,8 +2,10 @@
 
 Start `ComicStudio.exe`. The first time, choose a folder for your stories. Everything saves by itself about a second after you stop typing.
 
+The name at the top left is the open story. Press it to choose another or start a new one; everything under it, from **Beats** to **Versions**, belongs to that story.
+
 ## Beats
-Write what happens in the upper box and who speaks in the lower one: `MIRA: Hello?`, `SFX: BOOM`, `CAPTION: Later.` Tab moves on, Ctrl+Enter starts the next beat. On the right you can split at the cursor, merge, reorder, say who is present, and start an act or part. The strip at the top shows the pace: taller bars hold more words, blue is speech, pink is sound, yellow is where you are. Click a bar to go there.
+Write what happens. Press Tab, or **Add dialogue** on the right, to say who speaks: `MIRA: Hello?`, `SFX: BOOM`, `CAPTION: Later.` Tab moves on, Ctrl+Enter starts the next beat. On the right you can split at the cursor, merge, reorder, say who is present, and start an act or part. The strip at the top shows the pace: taller bars hold more words, blue is speech, pink is sound, yellow is where you are. Click a bar to go there.
 
 ## Script
 **New script** makes one from the beats, one panel for each and five to a page. From then on the two are separate: change either one freely and the other stays as it is. Move and split panels until the pages turn where you want. A line in pink warns of a crowded balloon (over 25 words) or panel (over 50).
@@ -22,12 +24,12 @@ This is the finished page.
 
 ## Designs
 Sounds and balloons have one usual look until you want more.
-- When a panel is finished, press **Design for this scene** in Boards, or **Design this page for its scenes**. A blast gets fire, a zap lightning, a crash cracks, a splash water, a bell rings around it, a rush of air speed lines. A boom in a panel where lightning strikes gets lightning. Colours stand out from the art. A line that says `thinks`, `whispers`, `shouts`, `radio`, `trembling` or `growls` in brackets after the name gets a balloon to match. Calm speech keeps the usual balloon.
+- When a panel is finished, press **Design for this scene** in Boards, or **Design this page for its scenes**. A blast gets fire, a zap lightning, a crash cracks, a splash water, a bell rings around it, a rush of air speed lines, slime runs down its letters, a spell shines and a broken signal glitches. A boom in a panel where lightning strikes gets lightning. Colours stand out from the art. A line that says `thinks`, `whispers`, `shouts`, `radio`, `trembling` or `growls` in brackets after the name gets a balloon to match. Calm speech keeps the usual balloon.
 - Lines that already have a design keep it. To do one again, choose the line and press **Fit to scene**.
 - Under **Look** you can pick any design for the chosen line, from the script or marked **(studio)**, or go back to **Usual**.
 - **Designs**, under **Studio**, holds the designs every story and script can use. A script that uses one gets its own copy, so changing it in the studio later leaves finished pages as they are.
 - The same screen shows the designs only the open script has. **Save to studio** makes one reusable.
-- Make a new design or change the shape, letters, effect, colours, outline, tilt and size, and see it as you go. Changing a script's own design changes every line there that uses it.
+- Make a new design or change the shape, letters, effect, colours, outline, tilt and size, and see it as you go. There are 23 effects: some change the letters themselves (stone, metal, ice, crack, slime, blood), some fill the space around them (blast, smoke, dust, wind, water, magic, dark, echo, halftone) and some do both. **Strength of the effect** makes one calmer or wilder. Changing a script's own design changes every line there that uses it.
 
 It works from the sound's own letters, the words of the panel and the picture's colours. It does not understand what is drawn, so look at the result.
 
@@ -43,7 +45,7 @@ If an agent deletes the script you have open, the window closes it and tells you
 **Delete storyboard**, at the foot of the right side in Beats, asks first and says how many beats and scripts go with it. Characters, pictures, designs and other stories stay as they are. To get it back, open **Settings** and choose it under **Deleted storyboards**. It returns to its place in the list with its scripts and all their versions. Ctrl+Z does not bring back a storyboard. As with a script, one that an agent deletes while you have it open is closed, and what you had just typed is kept.
 
 ## Characters
-Text in sections, reference photos, and every beat and panel the character appears in.
+A sheet is shown as a page to read: headings, **bold**, lists and tables. Click a text to change it. There it stands as you type it: `**bold**`, `*italic*`, `- ` before each thing in a list, `| Who | Now |` for a table with `|---|---|` under its first row. **On this sheet**, on the right, jumps to a section. Reference photos, and every beat and panel the character appears in, stand beside it.
 
 ## Export
 Finished pages as PDF or PNG, the script as PDF or Markdown, beats and character sheets as Markdown.
@@ -58,6 +60,11 @@ For Claude Code and Antigravity there is a plugin with the same tools and the wo
 - Antigravity: `agy plugin install ./dist/plugin`
 
 ## If something goes wrong
-Ctrl+Z undoes, also after saving. **Settings** lists backups of the open storyboard, its deleted scripts, and deleted storyboards; the first backup of each day and everything deleted are kept. If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
+Ctrl+Z undoes, also after saving. **Settings** can take you further back.
+- **Go back to earlier beats**: before the beats change, the app keeps a copy of them. Each row says when that was, how much it holds and how many beats differ from now. Copies less than ten minutes apart are one row, which is how it was before that stretch of work; **Show every copy** lists them all. Going back keeps a copy of now first, and scripts are not touched.
+- **Deleted scripts** and **Deleted storyboards** come back whole.
+- The first copy of each day and everything deleted are kept for good.
+
+ If you and an agent change the same words at once, yours stay and the agent's go to the `conflicts` folder.
 
 The program needs no network and never uses one.

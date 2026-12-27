@@ -119,6 +119,40 @@ impl Canvas {
         }
     }
 
+    /// Shades the box `half` wide and high around `mid`, both in lengths of `unit` pixels. `shade` gives a colour and
+    /// how solid it is for a point in those lengths. Four points for each pixel, on every core.
+    pub fn paint(&mut self, mid: Pt, unit: f64, half: Pt, shade: &(dyn Fn(f64, f64) -> Option<(u32, f64)> + Sync)) {
+        let (x0, x1) = (whole(mid.0 - half.0 * unit, self.w), whole(mid.0 + half.0 * unit, self.w));
+        let (y0, y1) = (whole(mid.1 - half.1 * unit, self.h), whole(mid.1 + half.1 * unit, self.h));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let wide = self.w * 4;
+        let line = |y: usize, px: &mut [u8]| {
+            for x in x0..x1 {
+                let (mut sum, mut solid) = ([0.0; 3], 0.0);
+                for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                    let Some((c, a)) = shade((x as f64 + dx - mid.0) / unit, (y as f64 + dy - mid.1) / unit) else { continue };
+                    solid += a;
+                    sum.iter_mut().zip([16, 8, 0]).for_each(|(s, shift)| *s += (c >> shift & 255) as f64 * a);
+                }
+                if solid > 0.0 {
+                    px[x * 4..x * 4 + 3].iter_mut().zip(sum).for_each(|(p, s)| *p = (*p as f64 * (1.0 - solid / 4.0) + s / 4.0 + 0.5) as u8);
+                }
+            }
+        };
+        let rows = &mut self.px[y0 * wide..y1 * wide];
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min((x1 - x0) * (y1 - y0) / 8000 + 1);
+        let part = (y1 - y0).div_ceil(cores);
+        std::thread::scope(|on| {
+            for (n, some) in rows.chunks_mut(part * wide).enumerate() {
+                let line = &line;
+                let mut work = move || some.chunks_mut(wide).enumerate().for_each(|(i, px)| line(y0 + n * part + i, px));
+                if cores == 1 { work() } else { drop(on.spawn(work)) }
+            }
+        });
+    }
+
     /// A line with round ends.
     pub fn stroke(&mut self, a: Pt, b: Pt, width: f64, color: u32) {
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);

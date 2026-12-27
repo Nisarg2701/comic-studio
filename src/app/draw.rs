@@ -203,7 +203,7 @@ pub fn draw(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
         area.show(ui, |ui| {
             Frame::new().inner_margin(pad(20, 20, 14, 60)).show(ui, |ui| {
                 // Long lines are hard to read.
-                let widest = if !s.agent && matches!(s.screen, Screen::Read | Screen::Remarks | Screen::Find | Screen::Settings) { 800.0 } else { f32::INFINITY };
+                let widest = if !s.agent && matches!(s.screen, Screen::Read | Screen::Remarks | Screen::Find | Screen::Settings | Screen::Cast) { 800.0 } else { f32::INFINITY };
                 ui.set_width(ui.available_width().min(widest));
                 body(ui, s, shots);
             });
@@ -258,18 +258,9 @@ fn rail(ui: &mut Ui, s: &mut State) {
         return;
     }
     ScrollArea::vertical().id_salt("rail").auto_shrink(false).show(ui, |ui| {
-        for it in s.stories.clone() {
-            let open = it.key == s.story_file.key;
-            if block(ui, ("story", &it.key), &it.name, NONE, RAISED, pad(10, 4, 8, 4), |ui| {
-                fit(ui, &it.name, ui.available_width(), HEADING.size(18.0, 23.0).of(if open { INK } else { MUTED }))
-            })
-            .clicked()
-            {
-                s.open(&it.key);
-            }
-            if !open {
-                continue;
-            }
+        choose_story(ui, s);
+        if !s.story_file.key.is_empty() {
+            ui.add_space(6.0);
             if nav(ui, "Beats", s.screen == Screen::Beats) {
                 visit(s, Screen::Beats);
             }
@@ -303,6 +294,39 @@ fn rail(ui: &mut Ui, s: &mut State) {
                 visit(s, x);
             }
         }
+    });
+}
+
+/// The open story, and the others under it when it is pressed. What stands below it belongs to that story.
+fn choose_story(ui: &mut Ui, s: &mut State) {
+    let open = !s.story_file.key.is_empty();
+    let name = if open { s.story.name.clone() } else { "Choose a story".into() };
+    let w = ui.available_width();
+    let head = block(ui, "stories", &format!("Story: {name}"), CONTROL, CHOSEN, Margin::symmetric(10, 9), |ui| {
+        ui.horizontal(|ui| {
+            fit(ui, &name, ui.available_width() - 24.0, HEADING.size(18.0, 23.0).of(if open { INK } else { SOFT }));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                let at = |x: f32, y: f32| r.center() + vec2(x, y);
+                ui.painter().add(egui::Shape::convex_polygon(vec![at(-5.0, -2.5), at(5.0, -2.5), at(0.0, 3.5)], SOFT, egui::Stroke::NONE));
+            });
+        });
+    });
+    let list = Frame::new().fill(SIDE).stroke(egui::Stroke::new(1.0, EDGE)).inner_margin(4.0);
+    egui::Popup::menu(&head).width(w - 10.0).gap(4.0).frame(list).layout(Layout::top_down(Align::Min)).show(|ui| {
+        ui.set_width(w - 10.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+            for it in s.stories.clone() {
+                let here = it.key == s.story_file.key;
+                let (color, fill, over) = if here { (GROUND, YELLOW, YELLOW) } else { (INK, NONE, CONTROL) };
+                let look = PLAIN.size(16.0, 21.0).head().of(color);
+                // A name longer than the list goes on in a second line, so two long ones can be told apart.
+                if block(ui, ("story", &it.key), &it.name, fill, over, Margin::symmetric(8, 7), |ui| para(ui, &it.name, look)).clicked() {
+                    s.open(&it.key);
+                }
+            }
+        });
         if btn(ui, "+ New story", Btn::Quiet) {
             s.ask(Some(Ask::New(New::Story)));
         }
@@ -427,7 +451,7 @@ fn body(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     } else if s.blank() {
         let (title, text) = match s.stories.is_empty() {
             true => ("Your first story", "Begin with one beat, a single instant of the story, or load a beat script you have in Markdown."),
-            false => ("No story is open", "Choose one on the left, or start a new one. Settings can bring back a deleted storyboard."),
+            false => ("No story is open", "Choose one at the top left, or start a new one. Settings can bring back a deleted storyboard."),
         };
         if start(ui, title, text, "Start a story") {
             s.ask(Some(Ask::New(New::Story)));
@@ -532,7 +556,12 @@ fn entry(ui: &mut Ui, id: &str, label: &str, number: &str, on: bool, add: impl F
     out.clicked()
 }
 
-const SAY: &str = "NAME: what they say.  SFX: a sound";
+/// The dialogue of the chosen beat or panel. Without any, its field is there only while someone writes in it.
+fn said(ui: &mut Ui, s: &mut State, p: Spot, none: bool) {
+    if !none || writing(ui, s, &p) {
+        edit_box(ui, s, p, PLAIN, true, "NAME: what they say.  SFX: a sound");
+    }
+}
 
 fn beats(ui: &mut Ui, s: &mut State) {
     let Some(k) = s.story.section_index(&s.section) else { return };
@@ -549,7 +578,7 @@ fn beats(ui: &mut Ui, s: &mut State) {
                 edit_box(ui, s, spot("beat.action", &b.id), PLAIN, on, "What happens in this instant?");
             }
             if on {
-                edit_box(ui, s, spot("beat.lines", &b.id), PLAIN, true, SAY);
+                said(ui, s, spot("beat.lines", &b.id), b.lines.is_empty());
                 return;
             }
             lines_view(ui, &b.lines);
@@ -603,6 +632,9 @@ fn beats_side(ui: &mut Ui, s: &mut State) {
         ];
         if let Some(what) = flow(ui, &ops) {
             s.beat_do(what);
+        }
+        if s.story.beat_index(&s.beat).is_some_and(|i| s.story.beats[i].lines.is_empty()) && btn(ui, "Add dialogue", Btn::Plain) {
+            s.edit(spot("beat.lines", &s.beat.clone()));
         }
         para(ui, "Who is here", LABEL);
         let mut who = vec![];
@@ -674,7 +706,7 @@ fn script(ui: &mut Ui, s: &mut State) {
                 edit_box(ui, s, spot("panel.text", &q.id), PLAIN, me, "What the panel shows");
             }
             if me {
-                edit_box(ui, s, spot("panel.lines", &q.id), PLAIN, true, SAY);
+                said(ui, s, spot("panel.lines", &q.id), q.lines.is_empty());
             } else {
                 lines_view(ui, &q.lines);
             }
@@ -749,6 +781,9 @@ fn script_side(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
         let from: Vec<_> = s.script.panels[i].beats.iter().filter_map(|b| Some((format!("Beat {}", numbers.get(b)?), Btn::Plain, b.clone()))).collect();
         if let Some(what) = flow(ui, &ops) {
             s.panel_do(what);
+        }
+        if s.script.panel_index(&s.panel).is_some_and(|i| s.script.panels[i].lines.is_empty()) && btn(ui, "Add dialogue", Btn::Plain) {
+            s.edit(spot("panel.lines", &s.panel.clone()));
         }
         para(ui, "Shot", LABEL);
         edit_box(ui, s, spot("panel.shot", &s.panel.clone()), PLAIN, true, "Wide, close, over the shoulder");
@@ -1518,21 +1553,28 @@ fn cast(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
     para(ui, "Also called", LABEL);
     edit_box(ui, s, spot("sheet.aliases", ""), PLAIN, true, "Other names, with commas between them");
     ui.add_space(6.0);
-    edit_box(ui, s, spot("sheet.intro", ""), PLAIN, false, "A few words to start with");
-    for n in s.sheet.sections.clone() {
-        ui.add_space(14.0);
+    reading(ui, s, spot("sheet.intro", ""), "the opening words", "A few words to start with");
+    for (i, n) in s.sheet.sections.clone().into_iter().enumerate() {
+        ui.add_space(22.0);
         ui.push_id(&n.id, |ui| {
             let w = ui.available_width();
-            ui.horizontal(|ui| {
-                cell(ui, w - 130.0, |ui| edit_box(ui, s, spot("part.title", &n.id), HEADING, false, "Heading"));
-                if btn(ui, "Up", Btn::Quiet) {
-                    s.part_do(&n.id, "up");
-                }
-                if btn(ui, "Delete", Btn::Quiet) {
-                    s.part_do(&n.id, "delete");
-                }
+            let top = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                cell(ui, w - 150.0, |ui| edit_box(ui, s, spot("part.title", &n.id), HEADING.size(22.0, 28.0), false, "Heading"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if btn(ui, "Delete", Btn::Quiet) {
+                        s.part_do(&n.id, "delete");
+                    }
+                    if i > 0 && btn(ui, "Up", Btn::Quiet) {
+                        s.part_do(&n.id, "up");
+                    }
+                });
             });
-            edit_box(ui, s, spot("part.text", &n.id), PLAIN, false, "Write here");
+            if s.to_part == n.id {
+                s.to_part.clear();
+                top.response.scroll_to_me(Some(Align::TOP));
+            }
+            reading(ui, s, spot("part.text", &n.id), &n.title, "Write here");
         });
     }
     ui.add_space(12.0);
@@ -1600,6 +1642,19 @@ fn cast_side(ui: &mut Ui, s: &mut State) {
     }
     if btn(ui, "Arrange photos", on(s.on.contains(&Switch::Photos))) {
         s.toggle(Switch::Photos);
+    }
+    let parts: Vec<_> = s.sheet.sections.iter().map(|n| (n.title.clone(), n.id.clone())).collect();
+    if parts.len() > 2 {
+        heading(ui, "On this sheet");
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for (title, id) in parts {
+                if block(ui, ("part", &id), &format!("Go to {title}"), NONE, RAISED, Margin::symmetric(6, 5), |ui| fit(ui, &title, ui.available_width(), SMALL.of(SOFT))).clicked()
+                {
+                    s.to_part = id;
+                }
+            }
+        });
     }
     if s.story_file.key.is_empty() {
         return;
@@ -1685,19 +1740,7 @@ fn settings(ui: &mut Ui, s: &mut State) {
     }
     if !s.story_file.key.is_empty() {
         ui.add_space(12.0);
-        heading(ui, &format!("Backups of {}", s.story.name));
-        para(
-            ui,
-            "A copy is kept before changes, at most every ten minutes, and the first copy of each day is never thrown away. Putting one back is itself backed up first.",
-            SMALL,
-        );
-        let list: Vec<_> = s.old_backups.iter().rev().take(18).map(|b| (ago(b, now()), Btn::Plain, b.clone())).collect();
-        if list.is_empty() {
-            para(ui, "None yet", LABEL);
-        }
-        if let Some(b) = flow(ui, &list) {
-            s.ask(Some(Ask::Restore(b)));
-        }
+        copies(ui, s);
         let title = format!("Deleted scripts of {}", s.story.name);
         deleted(ui, s, true, &title, "Each is kept whole, with all its versions. Choose one to bring it back.");
     }
@@ -1735,15 +1778,68 @@ fn settings(ui: &mut Ui, s: &mut State) {
 /// The deleted scripts, or the deleted stories, to choose from.
 fn deleted(ui: &mut Ui, s: &mut State, scripts: bool, title: &str, about: &str) {
     let of = s.deleted.iter().rev().filter(|d| d.doc.contains('/') == scripts);
-    let list: Vec<_> = of.map(|d| (format!("{}, {}", d.name, ago(&d.backup, now())), Btn::Plain, d.clone())).collect();
+    let list: Vec<_> = of.cloned().collect();
     if list.is_empty() {
         return;
     }
     ui.add_space(12.0);
     heading(ui, title);
     para(ui, about, SMALL);
-    if let Some(d) = flow(ui, &list) {
-        s.ask(Some(Ask::BringBack(d)));
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for d in list {
+        let when = ago(&d.backup, now());
+        if kept_row(ui, &d.backup, &format!("{}, {when}", d.name), &d.name, &format!("deleted {when}"), "Bring back...") {
+            s.ask(Some(Ask::BringBack(d)));
+        }
+    }
+    ui.spacing_mut().item_spacing.y = 9.0;
+}
+
+/// One thing Settings can bring back: a row that is pressed as a whole.
+fn kept_row(ui: &mut Ui, id: &str, label: &str, name: &str, about: &str, does: &str) -> bool {
+    block(ui, ("kept", id, label), label, RAISED, CONTROL, Margin::symmetric(12, 9), |ui| {
+        ui.horizontal(|ui| {
+            let left = ui.cursor().min.x;
+            fit(ui, name, 180.0, Look { font: Font::Bold, ..PLAIN });
+            ui.add_space((left + 190.0 - ui.cursor().min.x).max(0.0));
+            fit(ui, about, ui.available_width() - 110.0, SMALL.of(SOFT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| para(ui, does, SMALL.of(INK)));
+        });
+    })
+    .clicked()
+}
+
+/// Earlier states of the open storyboard.
+fn copies(ui: &mut Ui, s: &mut State) {
+    heading(ui, &format!("Go back to earlier beats of {}", s.story.name));
+    para(
+        ui,
+        "Before the beats change, a copy of them is kept. If something went wrong, choose how it was before. The beats of now are kept first, so you can always return. Scripts are not touched.",
+        SMALL,
+    );
+    if s.copies.is_empty() {
+        para(ui, "No copies yet. The first one is made with your next change.", LABEL);
+        return;
+    }
+    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    ui.spacing_mut().item_spacing.y = 2.0;
+    for k in s.copies.clone() {
+        let when = ago(&k.name, now());
+        let differ = match k.differ {
+            0 => "same beats as now".into(),
+            n => format!("{} different from now", count(n, "beat")),
+        };
+        let more = if k.more > 0 { format!(", before {} in a row", count(k.more + 1, "change")) } else { String::new() };
+        let about = format!("{}, {}, {differ}{more}", count(k.beats, "beat"), count(k.words, "word"));
+        if kept_row(ui, &k.name, &format!("{when}: {about}"), &when, &about, "Go back...") {
+            s.ask(Some(Ask::Restore(k.name)));
+        }
+    }
+    ui.spacing_mut().item_spacing.y = 9.0;
+    let all = s.on.contains(&Switch::Copies);
+    if (all || s.copies.len() < s.copies_all) && btn(ui, &if all { "Show fewer".into() } else { format!("Show every copy ({})", s.copies_all) }, Btn::Quiet) {
+        s.toggle(Switch::Copies);
+        s.todo.push(Job::Backups);
     }
 }
 
@@ -1782,8 +1878,8 @@ fn ask(ctx: &egui::Context, s: &mut State) {
                 }
             }
             Some(Ask::Restore(b)) => {
-                caption(ui, "Go back to this backup?", title);
-                para(ui, &format!("{} returns to how it was {}. How it is now is backed up first.", s.story.name, ago(&b, now())), PLAIN.of(SOFT));
+                caption(ui, "Go back to these beats?", title);
+                para(ui, &format!("{} returns to how it was {}. A copy of how it is now is kept first.", s.story.name, ago(&b, now())), PLAIN.of(SOFT));
                 match flow(ui, &[("Go back", Btn::Main, true), ("Cancel", Btn::Quiet, false)]) {
                     Some(true) => s.todo.push(Job::RestoreBackup(b)),
                     Some(false) => close = true,

@@ -395,3 +395,22 @@ fn a_story_stays_when_the_order_cannot_be_written() {
     restore_backup(root, "tram", &backup).unwrap();
     assert_eq!(listed(root), ["a", "tram", "z"]);
 }
+
+#[test]
+fn every_effect_is_drawn_and_no_number_breaks_it() {
+    let fonts = load_fonts(&format!("{}/fonts", env!("CARGO_MANIFEST_DIR")), "C:/Windows/Fonts").unwrap();
+    let draw = |d: &Design| draw_design(d, "BOOM", &fonts, 160, 100, 0x808080).px;
+    let mut seen = vec![draw(&Design::new("d", "sound", ""))];
+    for x in &EFFECTS[1..] {
+        let plain = Design { effect: x.to_string(), ..Design::new("d", "sound", "") };
+        let px = draw(&plain);
+        assert!(px == draw(&plain), "{x} is not the same twice");
+        assert!(!seen.contains(&px), "{x} looks like another");
+        seen.push(px);
+        for n in [i64::MIN, i64::MAX] {
+            let mut wild = plain.clone();
+            NUMBERS.iter().for_each(|k| *wild.number(k.0).unwrap() = n);
+            draw(&wild);
+        }
+    }
+}

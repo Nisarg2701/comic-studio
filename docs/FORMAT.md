@@ -59,7 +59,7 @@ The script is a copy, not a view: after the first draft nothing done to the beat
 |---|---|
 | `shape` | sound: `straight`, `arc`, `wave`, `shake`. Balloon: `round`, `cloud`, `burst`, `shaky`, `whisper`, `box`, `electric` |
 | `font` | `heavy`, `wide`, `narrow`, `comic`, `hand`, `thin`, `jagged`, `chunky`, `round`, `brush`, `scratchy`, `stencil`, `digital`, `ancient`, `bangers`. `comic` and `bangers` come with the app. From `jagged` to `ancient` they are Office or Windows fonts; a PC without them uses the nearest one it has |
-| `effect`, `spark`, `power` | sounds only: `fire`, `lightning`, `crack`, `smoke`, `water`, `drip`, `ice`, `speed`, `rings`, `glow`, or empty; its colour, empty for the usual; its strength, 10 to 200 percent |
+| `effect`, `spark`, `power` | sounds only: `fire`, `blast`, `lightning`, `smoke`, `dust`, `wind`, `water`, `ice`, `drip`, `slime`, `blood`, `crack`, `stone`, `metal`, `neon`, `glow`, `magic`, `dark`, `speed`, `rings`, `echo`, `halftone`, `glitch`, or empty; its colour, empty for the usual; its strength, 10 to 200 percent |
 | `fade` | sounds only: the colour at the foot of the letters, with `letters` at the top |
 | `letters`, `edge`, `fill`, `shadow` | colours like `#ffcc00`; empty for the usual. `fill` is a balloon's paper, or a burst behind a sound; `shadow` is for sounds |
 | `size`, `width`, `force` | percent, 40 to 300; outline, 0 to 30; strength of the shape, -100 to 100 |

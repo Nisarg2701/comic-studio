@@ -213,6 +213,11 @@ pub fn backups(root: &str, key: &str) -> Vec<String> {
     out
 }
 
+/// The text of a backup.
+pub fn read_backup(root: &str, key: &str, name: &str) -> Res<String> {
+    read_text(&backup_file(root, key, name))
+}
+
 /// What marks the backup of a deleted story or script: its whole folder, as it was.
 const DELETED: &str = " deleted";
 
