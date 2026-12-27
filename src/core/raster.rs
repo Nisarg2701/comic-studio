@@ -57,7 +57,8 @@ impl Canvas {
         for l in loops {
             for (i, a) in l.iter().enumerate() {
                 let b = &l[(i + 1) % l.len()];
-                if a.1 == b.1 {
+                // Edges above or below the page are never met. A huge word has millions of them.
+                if a.1 == b.1 || a.1.max(b.1) <= 0.0 || a.1.min(b.1) >= self.h as f64 {
                     continue;
                 }
                 let e = if a.1 < b.1 { Edge { x0: a.0, y0: a.1, x1: b.0, y1: b.1, dir: 1.0 } } else { Edge { x0: b.0, y0: b.1, x1: a.0, y1: a.1, dir: -1.0 } };

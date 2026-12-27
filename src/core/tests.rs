@@ -325,6 +325,13 @@ fn shapes_are_filled_with_smooth_edges_and_holes_stay_open() {
     d.fill(&[vec![(0.0, 0.0), (1.5, 0.0), (1.5, 4.0), (0.0, 4.0)]], 0xFFFFFF);
     assert!((111..140).contains(&d.px[4]));
     d.fill(&[vec![(-50.0, -50.0), (90.0, -50.0), (90.0, 90.0)]], 0xFF0000);
+    // A shape far larger than the page still covers it, and one beside the page leaves it alone.
+    assert_eq!(d.px[12..15], [255, 0, 0]);
+    let was = d.px.clone();
+    for y in [-9.0, 4.0] {
+        d.fill(&[vec![(0.0, y), (4.0, y), (4.0, y + 5.0), (0.0, y + 5.0)]], 0x00FF00);
+    }
+    assert_eq!(d.px, was);
 }
 
 #[test]
