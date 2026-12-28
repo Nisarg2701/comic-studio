@@ -6,6 +6,8 @@ The name at the top left is the open story. Press it to choose another or start 
 
 To let go of the chosen beat, panel or balloon, click empty space beside it, click its number again, or press Esc. While you are typing, the first Esc only stops the typing. Your words stay either way.
 
+The left and right arrow keys turn the page in Script, Boards and Table read; in Boards up and down do too. While you are typing they move the cursor as usual, so press Esc or click empty space first, or use Ctrl+Page Up and Ctrl+Page Down.
+
 ## Beats
 Write what happens. Press Tab, or **Add dialogue** on the right, to say who speaks: `MIRA: Hello?`, `SFX: BOOM`, `CAPTION: Later.` Tab moves on, Ctrl+Enter starts the next beat. On the right you can split at the cursor, merge, reorder, say who is present, and start an act or part. The strip at the top shows the pace: taller bars hold more words, blue is speech, pink is sound, yellow is where you are. Click a bar to go there.
 

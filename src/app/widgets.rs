@@ -562,6 +562,16 @@ pub fn keys(s: &mut State, ctx: &egui::Context) {
     if press(M::ALT, Key::ArrowDown) {
         one(s, "down");
     }
+    // In a field, on a slider or in a menu the arrows have their own work.
+    if !egui::Popup::is_any_open(ctx) && ctx.memory(|m| m.focused().is_none()) {
+        let whole = s.screen == Screen::Boards;
+        if press(M::NONE, Key::ArrowRight) || whole && press(M::NONE, Key::ArrowDown) {
+            s.turn(true);
+        }
+        if press(M::NONE, Key::ArrowLeft) || whole && press(M::NONE, Key::ArrowUp) {
+            s.turn(false);
+        }
+    }
 }
 
 /// A number from `lo` to `hi` on a line. `label` is for a screen reader.

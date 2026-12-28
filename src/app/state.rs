@@ -193,6 +193,9 @@ pub enum Switch {
     Copies,
 }
 
+/// How many pages Table read shows at once.
+pub const READ_PAGES: usize = 10;
+
 #[derive(Default)]
 pub struct State {
     pub root: String,
@@ -722,6 +725,27 @@ impl State {
         self.line = None;
         self.settle();
         self.rev += 1;
+    }
+
+    /// Turns the page on the screens that show the script's pages.
+    pub fn turn(&mut self, on: bool) {
+        match self.screen {
+            Screen::Read => {
+                let to = if on { self.from + READ_PAGES } else { self.from.saturating_sub(READ_PAGES) };
+                if to != self.from && to < self.script.pages.len() {
+                    (self.from, self.to_top) = (to, true);
+                }
+            }
+            Screen::Script | Screen::Boards => {
+                self.page_do(if on { "next" } else { "back" });
+                if self.screen == Screen::Boards && self.on.contains(&Switch::Spreads) {
+                    // All pages stays where it is, and moves only to show the page.
+                    self.to_top = false;
+                    self.to_part = self.page.clone();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Leaves no beat, panel or line chosen on the screen that is open.

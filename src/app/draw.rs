@@ -21,7 +21,6 @@ const CARD: u32 = 0x9A9CA5;
 const TILE: u32 = 0x24262E;
 const PHOTO_H: f32 = 170.0;
 const THUMB_W: f32 = 132.0;
-const READ_PAGES: usize = 10;
 /// Pages drawn or photos opened in one frame, so the window keeps moving.
 const PER_FRAME: usize = 4;
 
@@ -1367,6 +1366,10 @@ fn spreads(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
                                     None => drop(ui.painter().rect_filled(r, 0.0, CONTROL)),
                                 }
                             }
+                            if me && s.to_part == s.page {
+                                s.to_part.clear();
+                                ui.scroll_to_rect(r.expand(24.0), None);
+                            }
                             if me || out.has_focus() {
                                 outline(ui, r, 3.0, if me { YELLOW } else { CYAN });
                             }
@@ -1421,12 +1424,11 @@ fn read(ui: &mut Ui, s: &mut State) {
         ui.add_space(16.0);
     }
     ui.horizontal(|ui| {
-        let turn = |s: &mut State, from: usize| (s.from, s.to_top) = (from, true);
         if s.from > 0 && btn(ui, "Earlier pages", Btn::Plain) {
-            turn(s, s.from.saturating_sub(READ_PAGES));
+            s.turn(false);
         }
         if to < n && btn(ui, &format!("Read on from page {}", to + 1), Btn::Main) {
-            turn(s, to);
+            s.turn(true);
         }
     });
 }
@@ -1768,7 +1770,9 @@ fn settings(ui: &mut Ui, s: &mut State) {
         ("Ctrl+Enter", "new beat or panel while typing"),
         ("Tab", "from action to dialogue to the next beat"),
         ("Alt+Up, Alt+Down", "move a beat or panel"),
-        ("Ctrl+Page Up, Ctrl+Page Down", "turn the page"),
+        ("Left, Right", "turn the page, when you are not typing"),
+        ("Ctrl+Page Up, Ctrl+Page Down", "turn the page, also while typing"),
+        ("Esc", "stop typing, then let go of what is chosen"),
         ("Ctrl+Z, Ctrl+Y", "undo, redo"),
         ("Ctrl+F", "find"),
         ("Ctrl+E", "Human or Agent view"),

@@ -398,6 +398,86 @@ fn what_is_chosen_can_be_let_go() {
 }
 
 #[test]
+fn the_arrow_keys_turn_pages_unless_someone_types() {
+    let t = sample("arrows");
+    let mut w = Screenless::open(&t.0);
+    let go = |w: &mut Screenless, x: Screen| {
+        w.s.go(x);
+        w.s.pick_page(&w.s.script.pages[0].id.clone());
+        w.frame(vec![]);
+        w.frame(vec![]);
+    };
+    let at = |w: &Screenless| w.s.script.page_index(&w.s.page).unwrap();
+    let last = w.s.script.pages.len() - 1;
+    assert!(last >= 2);
+    for x in [Screen::Script, Screen::Boards] {
+        go(&mut w, x);
+        w.key(Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(at(&w), 0);
+        w.key(Key::ArrowRight, Modifiers::NONE);
+        w.key(Key::ArrowRight, Modifiers::NONE);
+        w.key(Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(at(&w), 1);
+        // Also right after a button was clicked.
+        w.click("Next");
+        w.key(Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(at(&w), 1);
+        w.key(Key::ArrowDown, Modifiers::NONE);
+        assert_eq!(at(&w), if x == Screen::Boards { 2 } else { 1 });
+        for _ in 0..=last {
+            w.key(Key::ArrowRight, Modifiers::NONE);
+        }
+        assert_eq!(at(&w), last);
+    }
+
+    // In a field they move the caret.
+    go(&mut w, Screen::Script);
+    let id = w.s.script.panels[0].id.clone();
+    w.s.pick_panel(&id);
+    w.s.edit(spot("panel.text", &id));
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let caret = w.s.ed.caret;
+    w.key(Key::ArrowLeft, Modifiers::NONE);
+    assert_eq!((at(&w), w.s.ed.caret), (0, caret - 1));
+    w.key(Key::Escape, Modifiers::NONE);
+    w.key(Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(at(&w), 1);
+
+    // Moving a panel is still that, and Beats has no pages.
+    go(&mut w, Screen::Boards);
+    w.s.pick_panel(&id);
+    w.key(Key::ArrowDown, Modifiers::ALT);
+    assert_eq!((at(&w), w.s.panel == id), (0, true));
+    go(&mut w, Screen::Beats);
+    w.key(Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(at(&w), 0);
+
+    // Table read turns as many pages as it shows, and stops at the end.
+    while w.s.script.pages.len() <= READ_PAGES {
+        w.s.page_do("add");
+    }
+    go(&mut w, Screen::Read);
+    for want in [READ_PAGES, READ_PAGES, 0] {
+        w.key(if want > 0 { Key::ArrowRight } else { Key::ArrowLeft }, Modifiers::NONE);
+        assert_eq!(w.s.from, want);
+    }
+
+    // All pages brings the page into view.
+    go(&mut w, Screen::Boards);
+    w.s.toggle(Switch::Spreads);
+    for _ in 1..w.s.script.pages.len() {
+        w.key(Key::ArrowRight, Modifiers::NONE);
+    }
+    for _ in 0..20 {
+        w.frame(vec![]);
+    }
+    let name = format!("Page {}", w.s.script.pages.len());
+    let r = w.seen.iter().find(|(n, r)| *n == name && r.height() > 100.0).unwrap().1;
+    assert!(r.min.y > 80.0 && r.max.y < 820.0, "{r:?}");
+}
+
+#[test]
 fn an_agent_change_shows_up_while_the_window_is_open() {
     let t = sample("outside");
     let mut w = Screenless::open(&t.0);
