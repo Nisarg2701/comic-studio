@@ -17,7 +17,9 @@ pub fn script_to_md(s: &Script, numbers: &Numbers) -> String {
                 out += &format!("*Beats {}*\n", beat_names(&q.beats, numbers));
             }
             for l in &q.lines {
-                out += &format!("\n> {}\n", l.show());
+                let tails = l.place.as_ref().map_or(1, Place::tails);
+                let note = if tails > 1 { format!(" *({tails} tails)*") } else { String::new() };
+                out += &format!("\n> {}{note}\n", l.show());
             }
         }
     }

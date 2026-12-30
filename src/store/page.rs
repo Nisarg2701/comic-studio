@@ -223,18 +223,18 @@ impl Canvas {
             self.stroke((l.x * k, l.y * k), (o.x * k, o.y * k), neck, color);
         }
         let mut parts: Vec<Vec<Pt>> = l.rim(d).into_iter().map(big).collect();
-        match l.tip {
+        for &tip in &l.tips {
             // A thought trails off in bubbles.
-            Some(tip) if d.shape == "cloud" => {
+            if d.shape == "cloud" {
                 let on = l.tail(tip);
                 let from = ((on[0].0 + on[2].0) / 2.0, (on[0].1 + on[2].1) / 2.0);
                 for (t, r) in [(0.5, 0.17), (0.78, 0.11), (1.0, 0.07)] {
                     let r = (l.ry * r).max(6.0);
                     parts.push(big(ellipse(from.0 + (tip.0 - from.0) * t, from.1 + (tip.1 - from.1) * t, r, r)));
                 }
+            } else {
+                parts.push(big(l.tail(tip).to_vec()));
             }
-            Some(tip) => parts.push(big(l.tail(tip).to_vec())),
-            None => {}
         }
         if ink {
             self.rim(&parts, dashed, width, color);
@@ -342,7 +342,7 @@ impl Canvas {
                     self.stroke((l.x * k, l.y * k), (o.x * k, o.y * k), neck * k, color);
                 }
                 self.fill(&[ellipse(l.x * k, l.y * k, (l.rx + edge) * k, (l.ry + edge) * k)], color);
-                if let Some(tip) = l.tip {
+                for &tip in &l.tips {
                     let t = l.tail(tip).map(|q| (q.0 * k, q.1 * k));
                     if edge > 0.0 {
                         for i in 0..3 {
@@ -445,7 +445,7 @@ pub fn draw_design(d: &Design, text: &str, fonts: &Fonts, w: usize, h: usize, gr
     };
     let k = (w as f64 / l.rx / 2.0 / room).min(h as f64 / l.ry / 2.0 / (room + 0.2)).min(0.6);
     let at = (w as f64 / 2.0 / k, h as f64 / 2.0 / k);
-    l.tip = l.tip.map(|t| (t.0 - l.x + at.0, t.1 - l.y + at.1));
+    l.tips = l.tips.iter().map(|t| (t.0 - l.x + at.0, t.1 - l.y + at.1)).collect();
     (l.x, l.y) = at;
     c.lettering(&ls, fonts, k);
     c

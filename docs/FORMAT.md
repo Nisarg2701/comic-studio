@@ -41,7 +41,7 @@ Folder names are lower case letters, digits and hyphens. In commands a story is 
 
 **Line**: `who`, the speaker; `mod`, as in `MIRA (off)`; `text`; `place`, only when it was moved by hand; `design`, in scripts only, the id of a design. `SFX` is a sound, `CAPTION` and `CARD` are boxes, `NOTE` is never lettered. An empty `who` continues the line before.
 
-**Place**: `x`, `y`, the centre inside the panel; `size`; `tail`, one of `auto`, `none`, `point`; `tip_x`, `tip_y` for `point`; `chain`, true to join the balloon before it.
+**Place**: `x`, `y`, the centre inside the panel; `size`; `tail`, one of `auto`, `none`, `point`; `tip_x`, `tip_y` for `point`; `chain`, true to join the balloon before it; `more`, only when a balloon has several tails: the tips of the others as `[x, y]` pairs. `tail` and the tips of `more` are all measured in the panel, so they stay put when the balloon moves. With `tail` `none` there are no tails and `more` is empty.\n\n`line-place` numbers tails from 1, the first being the one `tail` describes. `--tails 200,900/500,950/800,900` sets them all, `--add_tail 500,950` adds, `--remove_tail 2` takes one away, `--tail none` takes all. A program from before `more` drops it when it saves a script, so restart agents that still run the old `comic.exe`.
 
 ## draft.json
 

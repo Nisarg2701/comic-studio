@@ -54,7 +54,8 @@ pub struct Letter {
     pub size: f64,
     pub lead: f64,
     pub rows: Vec<String>,
-    pub tip: Option<Pt>,
+    /// Where each tail of a balloon points.
+    pub tips: Vec<Pt>,
     pub joins: Option<usize>,
     pub look: Option<Design>,
     /// The letters of a designed sound.
@@ -147,7 +148,7 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
             size: 0.0,
             lead: 0.0,
             rows: vec![],
-            tip: None,
+            tips: vec![],
             joins: None,
             look: None,
             marks: vec![],
@@ -197,14 +198,16 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         let y = keep_in(y, ry + 24.0, room.y, room.h);
         // Bumps and spikes reach out, so the tail of such a balloon has further to go.
         let reach = look.as_ref().map_or(0.0, |d| if ["cloud", "burst", "electric"].contains(&d.shape.as_str()) { ry * 0.55 } else { 0.0 });
-        let tip = match p.tail.as_str() {
+        let first = match p.tail.as_str() {
             "point" => Some(r.at(p.tip_x, p.tip_y)),
             "none" => None,
             _ if has_word(&l.how, "off") => Some((x - rx - 70.0 - reach, y + 10.0)),
             _ => Some((x - rx * 0.42, y + ry + 58.0 + reach)),
         };
+        let more = p.more.iter().take(p.tails().saturating_sub(1)).map(|t| r.at(t[0], t[1]));
+        let tips = first.into_iter().chain(more).collect();
         let joins = chain_target(lines, k).filter(|_| p.chain).and_then(|j| out.iter().position(|o| o.line == j));
-        out.push(Letter { x, y, rx, ry, size, lead, rows, tip, joins, look, ..base });
+        out.push(Letter { x, y, rx, ry, size, lead, rows, tips, joins, look, ..base });
     }
     out
 }

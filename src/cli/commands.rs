@@ -60,7 +60,7 @@ panel-clean | Take the sparkle marks an image tool left out of a panel's picture
 line-add | Add a balloon, caption or sound to a panel. | *script=story/script; *panel=panel id or page.panel; *text=words; who=speaker, CAPTION, SFX or NOTE; mod=how it is said; at=place in reading order, from 1
 line-edit | Change the words of a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; text=; who=; mod=
 line-delete | Remove a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1
-line-place | Place a balloon on the page. Positions are thousandths of the panel. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; x=; y=; size=60 to 160 percent; tail=auto, none or point; tip_x=; tip_y=; chain=true or false; reset=true to go back to the automatic place
+line-place | Place a balloon on the page. Positions are thousandths of the panel. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; x=; y=; size=60 to 160 percent; tail=auto or point for the first tail, or none to remove every tail; tip_x=tip of the first tail; tip_y=; tails=every tail at once, as x,y of each tip with / between them, or empty for none; add_tail=x,y of each tail to add, with / between them; remove_tail=number of one tail to remove, from 1; chain=true or false; reset=true to go back to the automatic place
 line-design | Give a sound or balloon a design, or its usual look back. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; *design=id of a design of the script or the studio, or empty for the usual look
 design-add | Make a design for sounds or balloons. List a script's designs with show --at designs and the studio's with show --doc +designs. | script=story/script, or empty for a studio design that every script can use; *kind=sound or balloon; *name=what to call it; shape=sounds straight, arc, wave or shake, balloons round, cloud, burst, shaky, whisper, box or electric; font=heavy, wide, narrow, comic, hand, thin, jagged, chunky, round, brush, scratchy, stencil, digital, ancient or bangers; letters=colour like #ffcc00, or empty for the usual; edge=outline colour; fill=paper of a balloon, or a burst behind a sound; shadow=colour of a sound's block shadow; fade=colour at the foot of a sound's letters, with letters at the top; effect=for a sound: none, fire, blast, lightning, smoke, dust, wind, water, ice, drip, slime, blood, crack, stone, metal, neon, glow, magic, dark, speed, rings, echo, halftone or glitch; spark=colour of the effect, or empty for the usual; power=strength of the effect, 10 to 200; size=40 to 300 percent; width=outline, 0 to 30; force=strength of the shape, -100 to 100; angle=tilt of a sound in degrees, -60 to 60, minus rises to the right; gap=space between a sound's letters, -20 to 80; tall=height of a sound's letters, 50 to 250 percent; grow=-100 to 100, from first letter to last; depth=length of the shadow, 0 to 60
 design-edit | Change a design. Every line of the script that uses it changes. Changing a studio design leaves the scripts that already use it as they are. | script=story/script, or empty for a studio design; *design=design id; name=; shape=sounds straight, arc, wave or shake, balloons round, cloud, burst, shaky, whisper, box or electric; font=heavy, wide, narrow, comic, hand, thin, jagged, chunky, round, brush, scratchy, stencil, digital, ancient or bangers; letters=colour like #ffcc00, or empty for the usual; edge=outline colour; fill=paper of a balloon, or a burst behind a sound; shadow=colour of a sound's block shadow; fade=colour at the foot of a sound's letters, with letters at the top; effect=for a sound: none, fire, blast, lightning, smoke, dust, wind, water, ice, drip, slime, blood, crack, stone, metal, neon, glow, magic, dark, speed, rings, echo, halftone or glitch; spark=colour of the effect, or empty for the usual; power=strength of the effect, 10 to 200; size=40 to 300 percent; width=outline, 0 to 30; force=strength of the shape, -100 to 100; angle=tilt of a sound in degrees, -60 to 60, minus rises to the right; gap=space between a sound's letters, -20 to 80; tall=height of a sound's letters, 50 to 250 percent; grow=-100 to 100, from first letter to last; depth=length of the shadow, 0 to 60
@@ -591,6 +591,17 @@ fn set_design(d: Option<&mut Design>, a: &Args) -> Res<()> {
     a.0.keys().filter(|k| !["script", "design", "kind"].contains(&k.as_str())).try_for_each(|k| d.set(k, &a.line(k)))
 }
 
+const MAX_TAILS: usize = 100;
+
+/// Tail tips as `x,y/x,y`, in the range `tip_x` and `tip_y` take.
+fn tips(a: &Args, name: &str) -> Res<Vec<[i64; 2]>> {
+    let all = groups::<2>(a, name)?;
+    if all.iter().flatten().any(|n| !(-200..=1200).contains(n)) {
+        return refuse(format!("{name} takes numbers from -200 to 1200"));
+    }
+    Ok(all)
+}
+
 fn moved(mut at: Place, a: &Args) -> Res<Place> {
     if a.has("x") {
         at.x = a.int("x", -200, 1200)?;
@@ -614,6 +625,33 @@ fn moved(mut at: Place, a: &Args) -> Res<Place> {
     if a.has("tip_y") {
         at.tip_y = a.int("tip_y", -200, 1200)?;
         at.tail = "point".into();
+    }
+    if at.tail == "none" {
+        at.more.clear();
+    }
+    if a.has("tails") {
+        if ["tail", "tip_x", "tip_y"].iter().any(|k| a.has(k)) {
+            return refuse("tails sets every tail, so give it without tail, tip_x and tip_y");
+        }
+        at.no_tails();
+        for (n, t) in tips(a, "tails")?.into_iter().enumerate() {
+            at.aim(n, t);
+        }
+    }
+    if a.has("remove_tail") {
+        let n = a.num("remove_tail", 1, 1000)? as usize;
+        if n > at.tails() {
+            return refuse(format!("there is no tail {n}: the balloon has {}", at.tails()));
+        }
+        at.remove_tail(n - 1);
+    }
+    if a.has("add_tail") {
+        for t in tips(a, "add_tail")? {
+            at.aim(at.tails(), t);
+        }
+    }
+    if at.tails() > MAX_TAILS {
+        return refuse(format!("a balloon takes at most {MAX_TAILS} tails"));
     }
     if a.has("chain") {
         at.chain = a.yes("chain")?;

@@ -401,6 +401,44 @@ fn balloons_hold_their_words_and_chains_tuck_under() {
 }
 
 #[test]
+fn a_balloon_has_no_one_or_several_tails() {
+    let half = |s: &str, _: Face| s.len() as f64 * 0.5;
+    let r = Cell { x: 0.0, y: 0.0, w: 1000.0, h: 1000.0 };
+    let mut lines = vec![Line::new("TWINS", "", "At once")];
+    let tips = |lines: &[Line]| letters(lines, r, &[], &half)[0].tips.clone();
+    assert_eq!(tips(&lines).len(), 1, "an untouched balloon keeps its own tail");
+
+    // A line with one tail is written as it always was.
+    let old = r#"{"x":500,"y":200,"size":100,"tail":"point","tip_x":100,"tip_y":900,"chain":false}"#;
+    let mut p: Place = decode(old).unwrap();
+    assert_eq!((p.tails(), encode(&p).as_str()), (1, old));
+
+    p.aim(1, [500, 900]);
+    p.aim(2, [900, 900]);
+    lines[0].place = Some(p.clone());
+    assert_eq!(tips(&lines), [(100.0, 900.0), (500.0, 900.0), (900.0, 900.0)]);
+    // Moving the balloon leaves every tip where it was put.
+    (p.x, p.y, p.size) = (300, 400, 140);
+    lines[0].place = Some(p.clone());
+    assert_eq!(tips(&lines), [(100.0, 900.0), (500.0, 900.0), (900.0, 900.0)]);
+
+    p.remove_tail(1);
+    assert_eq!((p.tails(), p.tip_x, p.more.clone()), (2, 100, vec![[900, 900]]));
+    p.remove_tail(9);
+    p.remove_tail(0);
+    assert_eq!((p.tails(), p.tip_x, p.more.len()), (1, 900, 0));
+    p.remove_tail(0);
+    lines[0].place = Some(p.clone());
+    assert!(p.tails() == 0 && tips(&lines).is_empty());
+
+    // Added beside an automatic tail, which goes on following the balloon.
+    let mut p = Place::at(500, 200);
+    p.aim(p.tails(), [900, 900]);
+    lines[0].place = Some(p);
+    assert_eq!((tips(&lines).len(), lines[0].place.as_ref().unwrap().tail.as_str()), (2, "auto"));
+}
+
+#[test]
 fn a_sound_and_a_balloon_are_designed_for_their_scene() {
     let night = Scene { back: 0x141A3A, accent: Some(0xC42B30) };
     let day = Scene { back: 0xF4F1E6, accent: None };

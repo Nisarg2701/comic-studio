@@ -20,8 +20,9 @@ fn draft() -> String {
     "draft".into()
 }
 
-/// Where a line sits on the finished page. x, y and the tail tip are thousandths of the panel, `size` is
-/// percent, `tail` is `auto`, `none` or `point`, and `chain` joins the balloon to the one before it.
+/// Where a line sits on the finished page. x, y and the tail tips are thousandths of the panel, `size` is
+/// percent, and `chain` joins the balloon to the one before it. `tail` is `auto`, `none` or `point` (at `tip_x`,
+/// `tip_y`); `more` holds the tips of further tails, and is empty when there is no first one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub x: i64,
@@ -36,11 +37,42 @@ pub struct Place {
     pub tip_y: i64,
     #[serde(default)]
     pub chain: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<[i64; 2]>,
 }
 
 impl Place {
     pub fn at(x: i64, y: i64) -> Place {
-        Place { x, y, size: 100, tail: auto(), tip_x: 0, tip_y: 0, chain: false }
+        Place { x, y, size: 100, tail: auto(), tip_x: 0, tip_y: 0, chain: false, more: vec![] }
+    }
+    pub fn tails(&self) -> usize {
+        if self.tail == "none" { 0 } else { 1 + self.more.len() }
+    }
+    pub fn no_tails(&mut self) {
+        self.tail = "none".into();
+        self.more.clear();
+    }
+    /// Points tail `n`, counted from 0, at a tip. One past the last adds a tail.
+    pub fn aim(&mut self, n: usize, [x, y]: [i64; 2]) {
+        if n == 0 || self.tails() == 0 {
+            (self.tail, self.tip_x, self.tip_y) = ("point".into(), x, y);
+        } else if let Some(t) = self.more.get_mut(n - 1) {
+            *t = [x, y];
+        } else {
+            self.more.push([x, y]);
+        }
+    }
+    /// Takes tail `n`, counted from 0, away. The others keep their tips and their order.
+    pub fn remove_tail(&mut self, n: usize) {
+        if n >= self.tails() {
+        } else if n > 0 {
+            self.more.remove(n - 1);
+        } else if self.more.is_empty() {
+            self.no_tails();
+        } else {
+            let [x, y] = self.more.remove(0);
+            (self.tail, self.tip_x, self.tip_y) = ("point".into(), x, y);
+        }
     }
 }
 

@@ -318,6 +318,44 @@ fn a_balloon_and_a_pencil_follow_the_mouse() {
 }
 
 #[test]
+fn tails_are_added_dragged_and_removed_one_at_a_time() {
+    let t = sample("tails");
+    let mut w = Screenless::open(&t.0);
+    w.click("Boards");
+    let q = w.s.script.panels.iter().position(|q| q.lines.iter().any(Line::is_speech)).unwrap();
+    let k_line = w.s.letters_of(q).iter().find(|l| l.kind == LetterKind::Balloon).unwrap().line;
+    (w.s.panel, w.s.line) = (w.s.script.panels[q].id.clone(), Some(k_line));
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let tips = |w: &Screenless| w.s.letters_of(q).into_iter().find(|l| l.line == k_line).unwrap().tips;
+    let first = tips(&w);
+    w.click("Add tail");
+    w.click("Add tail");
+    let three = tips(&w);
+    assert_eq!((three.len(), three[0]), (3, first[0]));
+    assert!((three[1].0 - three[2].0).hypot(three[1].1 - three[2].1) > 30.0, "{three:?}");
+
+    // The second dot is dragged and the others stay.
+    let page = w.seen.iter().find(|(n, _)| n == "Page 1").unwrap().1;
+    let k = page.width() as f64 / PAGE_W;
+    let at = |(x, y): (f64, f64)| page.min + egui::vec2((x * k) as f32, (y * k) as f32);
+    let to = (three[1].0 + 60.0, three[1].1 + 30.0);
+    w.press(at(three[1]), true);
+    w.frame(vec![Event::PointerMoved(at(to))]);
+    w.press(at(to), false);
+    let moved = tips(&w);
+    assert!((moved[1].0 - to.0).hypot(moved[1].1 - to.1) < 5.0, "{moved:?}");
+    assert_eq!((moved[0], moved[2]), (three[0], three[2]));
+
+    w.click("Remove tail 2");
+    assert_eq!(tips(&w), [moved[0], moved[2]]);
+    w.key(Key::Z, CTRL);
+    assert_eq!(tips(&w), moved);
+    w.click("No tail");
+    assert!(tips(&w).is_empty());
+}
+
+#[test]
 fn what_is_chosen_can_be_let_go() {
     let t = sample("unpick");
     let mut w = Screenless::open(&t.0);

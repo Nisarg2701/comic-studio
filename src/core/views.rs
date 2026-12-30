@@ -61,7 +61,11 @@ fn view_place(p: &Place) -> String {
     match p.tail.as_str() {
         "none" => out += " no tail",
         "point" => out += &format!(" tail to {},{}", p.tip_x, p.tip_y),
-        _ => {}
+        _ if p.more.is_empty() => {}
+        _ => out += " tail auto",
+    }
+    for t in p.more.iter().take(p.tails().saturating_sub(1)) {
+        out += &format!(" and {},{}", t[0], t[1]);
     }
     if p.chain {
         out += " chained";

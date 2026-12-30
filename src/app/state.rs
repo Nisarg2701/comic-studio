@@ -87,6 +87,8 @@ pub enum Drag {
     },
     Tip {
         k: usize,
+        /// Which tail, from 0.
+        n: usize,
     },
     Pan {
         x: f64,
@@ -1085,7 +1087,11 @@ impl State {
             "reset" => lines[k].place = None,
             "tail" => {
                 let mut p = place_of(lines, k);
-                p.tail = if p.tail == "none" { "auto" } else { "none" }.into();
+                if p.tail == "none" {
+                    p.tail = "auto".into();
+                } else {
+                    p.no_tails();
+                }
                 lines[k].place = Some(p);
             }
             "chain" => {
@@ -1114,6 +1120,31 @@ impl State {
                 lines[k].place = Some(p);
             }
         });
+    }
+
+    /// One more tail on the chosen balloon, on the side farthest from the tails it has, ready to be dragged.
+    pub fn add_tail(&mut self) {
+        let (Some(i), Some(k)) = (self.script.panel_index(&self.panel), self.line) else { return };
+        let (Some(r), Some(l)) = (self.box_of(i), self.letters_of(i).into_iter().find(|l| l.line == k)) else { return };
+        let (mut best, mut room) = ((l.x, l.y), -1.0);
+        // Below first, then to each side in turn.
+        for step in [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6] {
+            let (sin, cos) = (90.0 + 30.0 * step as f64).to_radians().sin_cos();
+            let t = ((l.x + (l.rx + 90.0) * cos).clamp(r.x + 20.0, r.x + r.w - 20.0), (l.y + (l.ry + 90.0) * sin).clamp(r.y + 20.0, r.y + r.h - 20.0));
+            // A tip inside the balloon would not show.
+            let inside = ((t.0 - l.x) / l.rx).hypot((t.1 - l.y) / l.ry) < 1.2;
+            let free = if inside { 0.0 } else { l.tips.iter().map(|o| (o.0 - t.0).hypot(o.1 - t.1)).fold(f64::MAX, f64::min) };
+            if free > room {
+                (best, room) = (t, free);
+            }
+        }
+        let tip = point_at(r, best.0, best.1);
+        self.place("", |p| p.aim(p.tails(), tip));
+    }
+
+    /// Takes one tail, counted from 0, off the chosen balloon.
+    pub fn remove_tail(&mut self, n: usize) {
+        self.place("", |p| p.remove_tail(n));
     }
 
     pub fn size(&mut self, n: u64) {
@@ -1153,15 +1184,16 @@ impl State {
         }
     }
 
-    /// The tail dot of the chosen balloon first, then any lettering, then the panel under the mouse.
+    /// A tail dot of the chosen balloon first, then any lettering, then the panel under the mouse.
     fn press(&mut self, x: f64, y: f64, twice: bool) {
         self.leave();
         self.drag = Drag::None;
         self.drag_id += 1;
         if let (Some(k), Some(i)) = (self.line, self.script.panel_index(&self.panel)) {
-            let tip = self.letters_of(i).into_iter().find(|l| l.line == k).and_then(|l| l.tip);
-            if tip.is_some_and(|t| (t.0 - x).hypot(t.1 - y) < 34.0) {
-                self.drag = Drag::Tip { k };
+            let tips = self.letters_of(i).into_iter().find(|l| l.line == k).map(|l| l.tips).unwrap_or_default();
+            let near = tips.iter().map(|t| (t.0 - x).hypot(t.1 - y)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((n, _)) = near.filter(|(_, far)| *far < 34.0) {
+                self.drag = Drag::Tip { k, n };
                 return;
             }
         }
@@ -1201,10 +1233,7 @@ impl State {
         match self.drag {
             Drag::None => {}
             Drag::Line { dx, dy, .. } => self.place(&tag, |p| (p.x, p.y) = (part(x + dx, r.x, r.w, 200.0), part(y + dy, r.y, r.h, 200.0))),
-            Drag::Tip { .. } => self.place(&tag, |p| {
-                p.tail = "point".into();
-                (p.tip_x, p.tip_y) = (part(x, r.x, r.w, 300.0), part(y, r.y, r.h, 300.0));
-            }),
+            Drag::Tip { n, .. } => self.place(&tag, |p| p.aim(n, point_at(r, x, y))),
             Drag::Pan { x: fx, y: fy } => {
                 // One panel width of travel pans from one edge of the picture to the other.
                 let (dx, dy) = (((x - fx) / r.w * 2000.0) as i64, ((y - fy) / r.h * 2000.0) as i64);
@@ -1373,6 +1402,11 @@ impl State {
 
 fn point_in(r: Cell, x: f64, y: f64) -> [u64; 2] {
     [((x - r.x) / r.w * 1000.0).clamp(0.0, 1000.0) as u64, ((y - r.y) / r.h * 1000.0).clamp(0.0, 1000.0) as u64]
+}
+
+/// A tail tip for a point on the page. It may lie a little outside its panel.
+fn point_at(r: Cell, x: f64, y: f64) -> [i64; 2] {
+    [((x - r.x) / r.w * 1000.0).clamp(-300.0, 1300.0) as i64, ((y - r.y) / r.h * 1000.0).clamp(-300.0, 1300.0) as i64]
 }
 
 /// How long ago a saved time was. Times are kept in UTC, so this avoids showing the wrong hour.

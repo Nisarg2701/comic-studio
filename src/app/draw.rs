@@ -847,8 +847,13 @@ fn boards(ui: &mut Ui, s: &mut State, shots: &mut Shots) {
         outline(ui, Rect::from_min_max(at(b.x, b.y), at(b.x + b.w, b.y + b.h)), 3.0, YELLOW);
         for l in s.letters_of(q).iter().filter(|l| Some(l.line) == s.line && !s.on.contains(&Switch::Bare)) {
             outline(ui, Rect::from_min_max(at(l.x - l.rx, l.y - l.ry), at(l.x + l.rx, l.y + l.ry)).expand(3.0), 2.0, CYAN);
-            if let Some(t) = l.tip {
-                ui.painter().circle(at(t.0, t.1), 7.0, MAGENTA, egui::Stroke::new(2.0, Color32::WHITE));
+            // Several dots are numbered, to match the buttons that remove them.
+            let many = l.tips.len() > 1;
+            for (n, t) in l.tips.iter().enumerate() {
+                ui.painter().circle(at(t.0, t.1), if many { 9.0 } else { 7.0 }, MAGENTA, egui::Stroke::new(2.0, Color32::WHITE));
+                if many {
+                    ui.painter().text(at(t.0, t.1), egui::Align2::CENTER_CENTER, (n + 1).to_string(), egui::FontId::new(11.0, Font::Talk.family()), Color32::WHITE);
+                }
             }
         }
     }
@@ -1073,6 +1078,16 @@ fn board_line(ui: &mut Ui, s: &mut State, q: &crate::core::Panel, k: usize, l: &
         ops.push(("Delete", Btn::Quiet, "delete"));
         if let Some(what) = flow(ui, &ops) {
             s.line_do(what);
+        }
+        if l.is_speech() {
+            let several = if p.tails() > 1 { p.tails() } else { 0 };
+            let mut tails = vec![("Add tail".to_string(), Btn::Plain, None)];
+            tails.extend((0..several).map(|n| (format!("Remove tail {}", n + 1), Btn::Quiet, Some(n))));
+            match flow(ui, &tails) {
+                Some(Some(n)) => s.remove_tail(n),
+                Some(None) => s.add_tail(),
+                None => {}
+            }
         }
     });
 }

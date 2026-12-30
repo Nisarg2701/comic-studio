@@ -71,6 +71,28 @@ fn every_command_in_the_table_does_its_work() {
     call("line-edit", &[k, ("panel", "2.1"), ("line", "1"), ("text", "Hold tight")]);
     call("line-place", &[k, ("panel", "2.1"), ("line", "1"), ("x", "250"), ("tip_x", "300"), ("tip_y", "900")]);
     assert!(got(&call("show", &[("doc", "tram/main"), ("at", "2.1")]), "text").contains("{at 250,160 size 100 tail to 300,900}"));
+
+    // Several tails: set, added, removed one at a time, and all taken away.
+    let place = |extra: &[(&str, &str)]| try_call("line-place", &[&[k, ("panel", "2.1"), ("line", "1")], extra].concat());
+    let shown = || got(&call("show", &[("doc", "tram/main"), ("at", "2.1")]), "text");
+    place(&[("tails", "100,900/500,950/900,900")]).unwrap();
+    assert!(shown().contains("tail to 100,900 and 500,950 and 900,900}"), "{}", shown());
+    call("export", &[("doc", "tram/main"), ("format", "md"), ("out", &file("tails.md"))]);
+    assert!(std::fs::read_to_string(file("tails.md")).unwrap().contains("*(3 tails)*"));
+    call("export", &[("doc", "tram/main"), ("format", "json"), ("out", &file("tails.json"))]);
+    assert!(std::fs::read_to_string(file("tails.json")).unwrap().contains("\"more\""));
+    place(&[("remove_tail", "2")]).unwrap();
+    place(&[("add_tail", "400,100"), ("x", "600")]).unwrap();
+    assert!(shown().contains("at 600,160 size 100 tail to 100,900 and 900,900 and 400,100}"), "{}", shown());
+    for bad in [("remove_tail", "4"), ("add_tail", "1,2,3"), ("add_tail", "0,5000"), ("tails", "x")] {
+        assert!(place(&[bad]).is_err(), "{bad:?}");
+    }
+    assert!(place(&[("tails", "1,1"), ("tip_x", "5")]).is_err());
+    place(&[("tail", "none")]).unwrap();
+    assert!(shown().contains("no tail}") && !shown().contains("900,900"), "{}", shown());
+    place(&[("add_tail", "300,900")]).unwrap();
+    assert!(shown().contains("tail to 300,900}"), "{}", shown());
+    place(&[("x", "250")]).unwrap();
     let d = got(&call("design-add", &[k, ("kind", "sound"), ("name", "Bell"), ("shape", "arc"), ("letters", "#ffcc00")]), "id");
     assert!(try_call("design-add", &[k, ("kind", "sound"), ("name", "Bad"), ("shape", "cloud")]).is_err());
     call("design-edit", &[k, ("design", &d), ("size", "140")]);
