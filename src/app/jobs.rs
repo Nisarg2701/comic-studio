@@ -354,10 +354,21 @@ impl State {
                 let Some(i) = s.script.panel_index(&s.panel) else { return Ok(()) };
                 let Some(path) = pick("Choose a picture for this panel", &["png", "jpg", "jpeg"]) else { return Ok(()) };
                 let name = add_media(&s.root, &path)?;
+                let mut dropped = false;
                 s.change_script("", |x| {
-                    x.panels[i].image = name;
+                    dropped = x.panels[i].set_image(name);
                     x.panels[i].refit();
                 });
+                if dropped {
+                    s.say("Picture changed, so its cut-out was removed. Ctrl+Z brings both back.");
+                }
+            }
+            Job::Cutout => {
+                let Some(i) = s.script.panel_index(&s.panel) else { return Ok(()) };
+                let Some(path) = pick("Choose the cut-out figure for this picture", &["png"]) else { return Ok(()) };
+                let name = add_cutout(&s.root, &s.script.panels[i].image, &path)?;
+                s.change_script("", |x| x.panels[i].cutout = name);
+                s.say("Cut-out added. Choose a sound and press Behind figure.");
             }
             Job::Clean => {
                 let Some(i) = s.script.panel_index(&s.panel) else { return Ok(()) };
@@ -366,8 +377,13 @@ impl State {
                     s.say("No sparkles found in the lower right corner");
                     return Ok(());
                 }
-                s.change_script("", |x| x.panels[i].image = name);
-                s.say("Sparkles removed. Ctrl+Z brings the picture back.");
+                let mut dropped = false;
+                s.change_script("", |x| dropped = x.panels[i].set_image(name));
+                s.say(if dropped {
+                    "Sparkles removed, and the cut-out with the old picture. Ctrl+Z brings both back."
+                } else {
+                    "Sparkles removed. Ctrl+Z brings the picture back."
+                });
             }
             Job::Scene(what) => {
                 let Some(fonts) = s.fonts.clone() else { return Ok(()) };

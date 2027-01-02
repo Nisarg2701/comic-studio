@@ -133,6 +133,8 @@ pub enum Job {
     CopyMcp,
     CopyCommand,
     Picture,
+    /// Chooses the foreground figure of the panel's picture.
+    Cutout,
     /// Takes an image tool's sparkle marks out of the panel's picture.
     Clean,
     /// Designs one line of the chosen panel, or all of the panel or page that have no design.
@@ -1034,9 +1036,12 @@ impl State {
                 self.say("Panel deleted. Ctrl+Z brings it back.");
             }
             ("clear", Some(i)) => {
-                self.script.panels[i].image.clear();
+                if self.script.panels[i].set_image(String::new()) {
+                    self.say("Picture and its cut-out removed. Ctrl+Z brings both back.");
+                }
                 self.script.panels[i].refit();
             }
+            ("uncut", Some(i)) => self.script.panels[i].cutout.clear(),
             ("fit", Some(i)) => self.script.panels[i].refit(),
             ("rub", Some(i)) => self.script.panels[i].sketch.clear(),
             _ => return,
@@ -1085,6 +1090,7 @@ impl State {
                 self.leave();
             }
             "reset" => lines[k].place = None,
+            "behind" => lines[k].behind = !lines[k].behind,
             "tail" => {
                 let mut p = place_of(lines, k);
                 if p.tail == "none" {

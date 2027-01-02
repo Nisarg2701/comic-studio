@@ -73,10 +73,13 @@ impl Shots {
             self.art.clear();
         }
         for q in s.script.panels.iter().filter(|q| q.page == page.id && !q.image.is_empty()) {
-            if !self.art.contains_key(&q.image)
-                && let Ok(p) = load_picture(&s.root, &q.image, 1400)
-            {
-                self.art.insert(q.image.clone(), p);
+            for name in [&q.image, &q.cutout] {
+                if !name.is_empty()
+                    && !self.art.contains_key(name)
+                    && let Ok(p) = load_picture(&s.root, name, 1400)
+                {
+                    self.art.insert(name.clone(), p);
+                }
             }
         }
         let c = draw_page(&s.script, i, fonts, &self.art, w, !bare, true);
@@ -951,7 +954,11 @@ fn board_side(ui: &mut Ui, s: &mut State) {
                 ("Fill panel", Btn::Plain, "fit"),
                 ("Remove sparkles", Btn::Plain, "clean"),
                 ("Remove", Btn::Quiet, "clear"),
+                (if q.cutout.is_empty() { "Add cut-out" } else { "Change cut-out" }, Btn::Plain, "cutout"),
             ]);
+            if !q.cutout.is_empty() {
+                pics.push(("Remove cut-out", Btn::Quiet, "uncut"));
+            }
         }
         if !q.sketch.is_empty() {
             pics.push(("Rub out sketch", Btn::Quiet, "rub"));
@@ -959,6 +966,7 @@ fn board_side(ui: &mut Ui, s: &mut State) {
         match flow(ui, &pics) {
             Some("choose") => s.todo.push(Job::Picture),
             Some("clean") => s.todo.push(Job::Clean),
+            Some("cutout") => s.todo.push(Job::Cutout),
             Some("in") => s.zoom(15),
             Some("out") => s.zoom(-15),
             Some(what) => s.panel_do(what),
@@ -1068,6 +1076,9 @@ fn board_line(ui: &mut Ui, s: &mut State, q: &crate::core::Panel, k: usize, l: &
                 ops.push(("Join to last", on(p.chain), "chain"));
             }
         }
+        if l.is_sound() {
+            ops.push(("Behind figure", on(l.behind), "behind"));
+        }
         ops.push(("Reset place", Btn::Plain, "reset"));
         if k > 0 {
             ops.push(("Earlier", Btn::Plain, "earlier"));
@@ -1078,6 +1089,9 @@ fn board_line(ui: &mut Ui, s: &mut State, q: &crate::core::Panel, k: usize, l: &
         ops.push(("Delete", Btn::Quiet, "delete"));
         if let Some(what) = flow(ui, &ops) {
             s.line_do(what);
+        }
+        if l.is_sound() && l.behind && q.cutout.is_empty() {
+            para(ui, "Shows once the panel has a cut-out. Add one under Picture.", LABEL);
         }
         if l.is_speech() {
             let several = if p.tails() > 1 { p.tails() } else { 0 };
