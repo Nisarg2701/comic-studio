@@ -414,3 +414,135 @@ fn every_effect_is_drawn_and_no_number_breaks_it() {
         }
     }
 }
+
+// ---- sound behind the figure ----
+
+/// One panel whose picture has a red block, with a cut-out of that block painted green so the two can be told apart.
+fn figure() -> (Script, Fonts, Pictures) {
+    let block = |x: u32, y: u32| (180..220).contains(&x) && (50..250).contains(&y);
+    let pic = image::RgbaImage::from_fn(400, 300, |x, y| image::Rgba(if block(x, y) { [200, 0, 0, 255] } else { [40, 60, 90, 255] }));
+    let cut = image::RgbaImage::from_fn(400, 300, |x, y| image::Rgba(if block(x, y) { [0, 200, 0, 255] } else { [0, 0, 0, 0] }));
+    let mut s = Script::new("main", "tram", "Main");
+    let mut ids = Ids { state: 1 };
+    s.add_page(&mut ids, None);
+    s.add_panel(&mut ids, 0, None);
+    (s.panels[0].image, s.panels[0].cutout) = ("0000000000000001.png".into(), "0000000000000002.png".into());
+    let pictures = Pictures::from([(s.panels[0].image.clone(), pic), (s.panels[0].cutout.clone(), cut)]);
+    let here = env!("CARGO_MANIFEST_DIR");
+    let fonts = load_fonts(&format!("{here}/fonts"), &format!("{}/Fonts", std::env::var("SystemRoot").unwrap_or("C:/Windows".into()))).unwrap();
+    (s, fonts, pictures)
+}
+
+fn drawn(s: &Script, fonts: &Fonts, pictures: &Pictures) -> image::RgbaImage {
+    draw_page(s, 0, fonts, pictures, 800, true, false).into_image()
+}
+
+fn green(p: &image::Rgba<u8>) -> bool {
+    p[1] > 100 && p[0] < 90 && p[2] < 90
+}
+
+#[test]
+fn a_sound_passes_behind_the_figure_and_all_else_stays_in_front() {
+    let (mut s, fonts, pictures) = figure();
+    let sound = Line { place: Some(Place::at(500, 500)), ..Line::new("SFX", "", "KRAAASHHH") };
+    let bare = drawn(&s, &fonts, &pictures);
+    s.panels[0].lines = vec![sound];
+    let front = drawn(&s, &fonts, &pictures);
+    s.panels[0].lines[0].behind = true;
+    let behind = drawn(&s, &fonts, &pictures);
+
+    // On the figure the sound is hidden, everywhere else it looks as before.
+    let (mut covered, mut shows) = (0, 0);
+    for ((b, f), n) in behind.pixels().zip(front.pixels()).zip(bare.pixels()) {
+        // Solid figure only: its edge lets a little through.
+        if n.0 == [0, 200, 0, 255] {
+            assert_eq!(b, n);
+            covered += (f != n) as u32;
+        } else if n[2] == 90 {
+            assert_eq!(b, f);
+            shows += (f != n) as u32;
+        }
+    }
+    assert!(covered > 500 && shows > 500, "{covered} {shows}");
+
+    // A caption and a balloon over the figure stay on top of it.
+    s.panels[0].lines = vec![Line { place: Some(Place::at(500, 500)), ..Line::new("CAPTION", "", "Later that night") }];
+    let boxed = drawn(&s, &fonts, &pictures);
+    assert!(boxed.pixels().zip(bare.pixels()).any(|(a, n)| green(n) && a != n));
+
+    // Without a cut-out, or with one of another size, the switch changes nothing.
+    s.panels[0].lines = vec![Line { behind: true, place: Some(Place::at(500, 500)), ..Line::new("SFX", "", "BOOM") }];
+    let mut plain = s.clone();
+    plain.panels[0].lines[0].behind = false;
+    let small = Pictures::from([(s.panels[0].image.clone(), pictures[&s.panels[0].image].clone()), (s.panels[0].cutout.clone(), image::RgbaImage::new(4, 3))]);
+    assert_eq!(drawn(&s, &fonts, &small), drawn(&plain, &fonts, &small));
+    s.panels[0].cutout.clear();
+    plain.panels[0].cutout.clear();
+    assert_eq!(drawn(&s, &fonts, &pictures), drawn(&plain, &fonts, &pictures));
+}
+
+#[test]
+fn a_cut_out_follows_zoom_and_pan() {
+    let (mut s, fonts, pictures) = figure();
+    for (zoom, x, y) in [(100, 0, 0), (250, 300, -600), (150, -200, 1000), (173, 41, 7)] {
+        (s.panels[0].zoom, s.panels[0].pan_x, s.panels[0].pan_y) = (zoom, x, y);
+        let with = drawn(&s, &fonts, &pictures);
+        let mut plain = s.clone();
+        plain.panels[0].cutout.clear();
+        let without = drawn(&plain, &fonts, &pictures);
+        // Green lies where the solid red of the picture was, and nothing changes away from it. Edges are blends.
+        for (a, b) in with.pixels().zip(without.pixels()) {
+            if b[0] > 190 && b[2] < 10 {
+                assert!(green(a), "zoom {zoom} pan {x},{y}: {a:?} over the figure");
+            }
+            if b[0] < 42 {
+                assert!(a.0.iter().zip(b.0).all(|(a, b)| a.abs_diff(b) <= 3), "zoom {zoom} pan {x},{y}: {a:?} was {b:?}");
+            }
+        }
+        assert!(with.pixels().filter(|a| green(a)).count() > 1000);
+    }
+}
+
+#[test]
+fn an_inset_panel_stays_over_the_figure_under_it() {
+    let (mut s, fonts, pictures) = figure();
+    s.add_panel(&mut Ids { state: 9 }, 0, Some(0));
+    s.pages[0].book = "inset".into();
+    s.panels[0].zoom = 400;
+    (s.panels[0].pan_x, s.panels[0].pan_y) = (0, 0);
+    let with = drawn(&s, &fonts, &pictures);
+    let b = page_boxes(&s.pages[0], 2)[1];
+    let k = 800.0 / PAGE_W;
+    assert!(!green(with.get_pixel(((b.x + b.w / 2.0) * k) as u32, ((b.y + b.h / 2.0) * k) as u32)));
+}
+
+#[test]
+fn a_cut_out_must_fit_its_picture() {
+    let t = Temp::new("behind-size");
+    let root = &t.0;
+    let file = |n: &str, w: u32, h: u32, a: u8| {
+        let p = format!("{root}/{n}");
+        image::RgbaImage::from_fn(w, h, |x, _| image::Rgba([9, 9, 9, if x == 0 { a } else { 255 }])).save(&p).unwrap();
+        p
+    };
+    let picture = add_media(root, &file("pic.png", 40, 30, 255)).unwrap();
+    let why = |of: &str, from: &str| add_cutout(root, of, from).unwrap_err().0;
+    assert!(why(&picture, &file("small.png", 20, 30, 0)).contains("20 x 30 pixels and the picture is 40 x 30"));
+    assert!(why(&picture, &file("solid.png", 40, 30, 255)).contains("see-through"));
+    assert!(why("", &file("cut.png", 40, 30, 0)).contains("no picture"));
+    let jpg = format!("{root}/cut.jpg");
+    fs::write(&jpg, jpeg(&image::RgbaImage::new(40, 30), 90)).unwrap();
+    assert!(why(&picture, &jpg).contains("PNG"));
+    assert_eq!(media_names(root), vec![picture.clone()], "a refused cut-out is not copied in");
+    assert!(add_cutout(root, &picture, &format!("{root}/cut.png")).unwrap().ends_with(".png"));
+}
+
+#[test]
+fn older_documents_open_and_are_written_as_before() {
+    let old = r#"{"id":"q-1","page":"p-1","shot":"","beats":[],"text":"","reference":"","extra":"","image":"","zoom":100,"pan_x":0,"pan_y":0,"sketch":[],"lines":[{"who":"SFX","mod":"","text":"BOOM"}]}"#;
+    let q: Panel = decode(old).unwrap();
+    assert!(q.cutout.is_empty() && !q.lines[0].behind);
+    assert_eq!(encode(&q), old);
+    let lines = vec![Line { behind: true, ..q.lines[0].clone() }];
+    assert!(reline(&lines, "SFX: BOOM")[0].behind, "retyping the dialogue keeps the switch");
+}

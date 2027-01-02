@@ -94,6 +94,9 @@ pub fn check_script(s: &Script, story: &Story, media: &[String]) -> Vec<Issue> {
         if !q.image.is_empty() && !media.contains(&q.image) {
             r.add("error", &at, format!("its picture is missing: {}", q.image));
         }
+        if !q.cutout.is_empty() && !media.contains(&q.cutout) {
+            r.add("error", &at, format!("its cut-out is missing: {}", q.cutout));
+        }
         for l in q.lines.iter().filter(|l| !l.design.is_empty() && s.design(&l.design).is_none()) {
             r.add("look", &at, format!("uses a design that is gone, so it has the usual look: {}", l.design));
         }

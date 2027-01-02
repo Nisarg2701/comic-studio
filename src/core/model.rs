@@ -90,6 +90,9 @@ pub struct Line {
     /// The id of a design in the script. Empty for the usual look.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub design: String,
+    /// A sound that passes behind the panel's cut-out figure.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub behind: bool,
 }
 
 /// One story beat: a single instant. `section` names the act or part it belongs to.
@@ -222,6 +225,9 @@ pub struct Panel {
     pub extra: String,
     #[serde(default)]
     pub image: String,
+    /// The foreground figure of `image` on a see-through ground, a PNG of the same size.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cutout: String,
     #[serde(default = "hundred")]
     pub zoom: u64,
     #[serde(default)]
@@ -246,12 +252,23 @@ impl Panel {
             reference: e(),
             extra: e(),
             image: e(),
+            cutout: e(),
             zoom: 100,
             pan_x: 0,
             pan_y: 0,
             sketch: vec![],
             lines: vec![],
         }
+    }
+
+    /// Puts another picture in the panel, or none. A cut-out belongs to one picture, so it goes with the old one:
+    /// true when there was one to take out.
+    pub fn set_image(&mut self, name: String) -> bool {
+        if name == self.image {
+            return false;
+        }
+        self.image = name;
+        !std::mem::take(&mut self.cutout).is_empty()
     }
 
     /// Shows the picture whole again.
@@ -516,6 +533,7 @@ pub fn reline(old: &[Line], s: &str) -> Vec<Line> {
             // A balloon that became a sound, or the other way round, starts afresh.
             if o.is_sound() == l.is_sound() {
                 l.design = o.design.clone();
+                l.behind = o.behind;
             }
         }
     }

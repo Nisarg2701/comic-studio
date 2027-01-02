@@ -71,6 +71,27 @@ pub fn put_media(root: &str, b: &[u8]) -> Res<String> {
     Ok(name)
 }
 
+/// Copies the cut-out of picture `of` into the data folder. It must be a PNG with see-through parts and the
+/// same size as the picture, or it could not lie exactly over it.
+pub fn add_cutout(root: &str, of: &str, from: &str) -> Res<String> {
+    if of.is_empty() {
+        return refuse("that panel has no picture, so it cannot have a cut-out");
+    }
+    let bytes = read_file(from, MAX_MEDIA)?;
+    if picture_kind(&bytes) != Some(ImageFormat::Png) {
+        return refuse("a cut-out must be a PNG with a see-through background");
+    }
+    let (cut, picture) = (open_picture(&bytes, 0)?, load_picture(root, of, 0)?);
+    let ((w, h), (pw, ph)) = (cut.dimensions(), picture.dimensions());
+    if (w, h) != (pw, ph) {
+        return refuse(format!("the cut-out is {w} x {h} pixels and the picture is {pw} x {ph}: they must be the same size"));
+    }
+    if cut.pixels().all(|c| c[3] == 255) {
+        return refuse("the cut-out has no see-through background, so it would hide every sound behind it");
+    }
+    put_media(root, &bytes)
+}
+
 pub fn load_picture(root: &str, name: &str, max: u32) -> Res<RgbaImage> {
     open_picture(&read_file(&media_path(root, name)?, MAX_MEDIA)?, max)
 }
@@ -117,7 +138,8 @@ pub fn load_fonts(dir: &str, windows: &str) -> Res<Fonts> {
 
 impl Canvas {
     /// Puts the part of `p` that shows in box `r` on the page.
-    fn picture(&mut self, p: &RgbaImage, r: Cell, q: &Panel) {
+    /// With `over`, `p` is a cut-out: it goes over what is already there, and only inside `clip` but not `hide`.
+    fn picture(&mut self, p: &RgbaImage, r: Cell, q: &Panel, over: Option<(Cell, Option<Cell>)>) {
         let (pw, ph) = p.dimensions();
         if pw == 0 || ph == 0 || r.w < 1.0 || r.h < 1.0 {
             return;
@@ -135,14 +157,33 @@ impl Canvas {
         if w == 0 || h == 0 {
             return;
         }
-        let part = imageops::crop_imm(p, sx, sy, sw, sh);
-        let q = if k < 1.0 { imageops::thumbnail(&*part, w as u32, h as u32) } else { imageops::resize(&*part, w as u32, h as u32, FilterType::Triangle) };
+        let mut part = imageops::crop_imm(p, sx, sy, sw, sh).to_image();
+        if over.is_some() {
+            // Weighed by how solid they are before scaling, or see-through pixels would darken the edge.
+            part.pixels_mut().for_each(|c| (0..3).for_each(|j| c[j] = (c[j] as u32 * c[3] as u32 / 255) as u8));
+        }
+        let q = if k < 1.0 { imageops::thumbnail(&part, w as u32, h as u32) } else { imageops::resize(&part, w as u32, h as u32, FilterType::Triangle) };
         for (x, y, c) in q.enumerate_pixels() {
-            let i = ((y0 + y as usize) * self.w + x0 + x as usize) * 4;
-            // Pictures with see-through parts are shown on white paper.
+            let (x, y) = (x0 + x as usize, y0 + y as usize);
+            let (mx, my) = (x as f64 + 0.5, y as f64 + 0.5);
+            if over.is_some_and(|(clip, hide)| !clip.holds(mx, my) || hide.is_some_and(|h| h.holds(mx, my))) {
+                continue;
+            }
+            let i = (y * self.w + x) * 4;
             let a = c[3] as u32;
             for j in 0..3 {
-                self.px[i + j] = ((c[j] as u32 * a + 255 * (255 - a)) / 255) as u8;
+                // Pictures with see-through parts are shown on white paper.
+                let (ink, under) = if over.is_some() { (c[j] as u32 * 255, self.px[i + j] as u32) } else { (c[j] as u32 * a, 255) };
+                self.px[i + j] = ((ink + under * (255 - a)) / 255).min(255) as u8;
+            }
+        }
+    }
+
+    fn sketch(&mut self, q: &Panel, r: Cell, k: f64) {
+        for t in &q.sketch {
+            let marks: Vec<Pt> = t.points.as_chunks::<2>().0.iter().map(|p| r.at(p[0].min(1000) as i64, p[1].min(1000) as i64)).collect();
+            for m in marks.windows(2) {
+                self.stroke(m[0], m[1], 6.0 * k, 0x4A4F5C);
             }
         }
     }
@@ -315,20 +356,23 @@ impl Canvas {
         }
     }
 
-    /// Draws the lines of one panel at scale `k`.
-    fn lettering(&mut self, ls: &[Letter], fonts: &Fonts, k: f64) {
-        for l in ls {
-            match l.kind {
-                LetterKind::Balloon => {}
-                LetterKind::Box => self.caption(l, fonts, k),
-                LetterKind::Hum => self.hum(l, fonts.of(Face::Sound), k),
-                LetterKind::Sound if l.look.is_some() => self.sound(l, fonts, k),
-                LetterKind::Sound => {
-                    let (f, s, x, y) = (fonts.of(Face::Sound), l.size * k, l.x * k, l.y * k);
-                    self.edged(&f.shapes(&l.rows[0], x - f.width(&l.rows[0]) * s / 2.0, y + s * 0.36, s), (x, y), -0.07, 7.0 * k);
-                }
+    /// A sound or a box. Balloons are drawn together, by `lettering`.
+    fn one(&mut self, l: &Letter, fonts: &Fonts, k: f64) {
+        match l.kind {
+            LetterKind::Balloon => {}
+            LetterKind::Box => self.caption(l, fonts, k),
+            LetterKind::Hum => self.hum(l, fonts.of(Face::Sound), k),
+            LetterKind::Sound if l.look.is_some() => self.sound(l, fonts, k),
+            LetterKind::Sound => {
+                let (f, s, x, y) = (fonts.of(Face::Sound), l.size * k, l.x * k, l.y * k);
+                self.edged(&f.shapes(&l.rows[0], x - f.width(&l.rows[0]) * s / 2.0, y + s * 0.36, s), (x, y), -0.07, 7.0 * k);
             }
         }
+    }
+
+    /// Draws the lines of one panel at scale `k`.
+    fn lettering(&mut self, ls: &[Letter], fonts: &Fonts, k: f64, done: impl Fn(&Letter) -> bool) {
+        ls.iter().filter(|l| !done(l)).for_each(|l| self.one(l, fonts, k));
         let balloons: Vec<&Letter> = ls.iter().filter(|l| l.kind == LetterKind::Balloon).collect();
         // All the ink first, then all the paper, so balloons that touch share one outline.
         for (color, edge) in [(0x000000, 4.5), (0xFFFFFF, 0.0)] {
@@ -403,24 +447,35 @@ pub fn draw_page(s: &Script, i: usize, fonts: &Fonts, pictures: &Pictures, width
         }
         c.rect(r.x, r.y, r.w, r.h, if guide { 0xEBE8DF } else { 0xFFFFFF });
         if let Some(p) = pictures.get(&q.image) {
-            c.picture(p, r, q);
+            c.picture(p, r, q, None);
         } else if guide && q.sketch.is_empty() {
             c.text(fonts.of(Face::Sound), &(n + 1).to_string(), r.x + r.w / 2.0, r.y + r.h / 2.0, (150.0 * k).min(r.h * 0.3), 0xCFC8B8);
         }
-        for t in &q.sketch {
-            let marks: Vec<Pt> = t.points.as_chunks::<2>().0.iter().map(|p| r.at(p[0].min(1000) as i64, p[1].min(1000) as i64)).collect();
-            for m in marks.windows(2) {
-                c.stroke(m[0], m[1], 6.0 * k, 0x4A4F5C);
-            }
-        }
+        c.sketch(q, r, k);
         if b.w < PAGE_W {
             c.frame(r, (BORDER * k).max(1.0), 0);
         }
     }
-    if words {
-        for (q, b) in on.iter().zip(&boxes) {
-            c.lettering(&letters(&s.panels[*q].lines, *b, &s.designs, &|t, f| fonts.width(t, f)), fonts, k);
-        }
+    let lettered = |q: &Panel, b: Cell| if words { letters(&q.lines, b, &s.designs, &|t, f| fonts.width(t, f)) } else { vec![] };
+    // The figure of a cut-out panel, when it fits the picture that is there.
+    let figure = |q: &Panel| pictures.get(&q.cutout).filter(|f| pictures.get(&q.image).is_some_and(|p| p.dimensions() == f.dimensions()));
+    let behind = |q: &Panel, l: &Letter| figure(q).is_some() && q.lines[l.line].behind && q.lines[l.line].is_sound();
+    // Sounds behind a figure first, each under its own panel's figure, so that all other lettering stays on top.
+    for (n, (q, b)) in on.iter().map(|q| &s.panels[*q]).zip(&boxes).enumerate() {
+        let Some(f) = figure(q) else { continue };
+        lettered(q, *b).iter().filter(|l| behind(q, l)).for_each(|l| c.one(l, fonts, k));
+        let r = Cell { x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k };
+        let edge = if b.w < PAGE_W { (BORDER * k).max(1.0) } else { 0.0 };
+        let inner = Cell { x: r.x + edge, y: r.y + edge, w: r.w - edge * 2.0, h: r.h - edge * 2.0 };
+        // An inset panel lies over the others, and so over their figures.
+        let inset = boxes.get(page.in_grid(on.len())).filter(|_| n < page.in_grid(on.len()));
+        let hide = inset.map(|i| Cell { x: (i.x - GUTTER / 2.0) * k, y: (i.y - GUTTER / 2.0) * k, w: (i.w + GUTTER) * k, h: (i.h + GUTTER) * k });
+        c.picture(f, r, q, Some((inner, hide)));
+        // The pencil stays on top of the art.
+        c.sketch(q, r, k);
+    }
+    for (q, b) in on.iter().map(|q| &s.panels[*q]).zip(&boxes) {
+        c.lettering(&lettered(q, *b), fonts, k, |l| behind(q, l));
     }
     c
 }
@@ -429,11 +484,13 @@ pub fn draw_page(s: &Script, i: usize, fonts: &Fonts, pictures: &Pictures, width
 pub fn page_image(root: &str, s: &Script, i: usize, fonts: &Fonts) -> RgbaImage {
     let mut pictures = Pictures::new();
     for q in s.panels_of(&s.pages[i].id) {
-        let name = &s.panels[q].image;
-        if !pictures.contains_key(name)
-            && let Ok(p) = load_picture(root, name, 0)
-        {
-            pictures.insert(name.clone(), p);
+        for name in [&s.panels[q].image, &s.panels[q].cutout] {
+            if !name.is_empty()
+                && !pictures.contains_key(name)
+                && let Ok(p) = load_picture(root, name, 0)
+            {
+                pictures.insert(name.clone(), p);
+            }
         }
     }
     draw_page(s, i, fonts, &pictures, PAGE_W as usize, true, false).into_image()
@@ -457,7 +514,7 @@ pub fn draw_design(d: &Design, text: &str, fonts: &Fonts, w: usize, h: usize, gr
     let at = (w as f64 / 2.0 / k, h as f64 / 2.0 / k);
     l.tips = l.tips.iter().map(|t| (t.0 - l.x + at.0, t.1 - l.y + at.1)).collect();
     (l.x, l.y) = at;
-    c.lettering(&ls, fonts, k);
+    c.lettering(&ls, fonts, k, |_| false);
     c
 }
 

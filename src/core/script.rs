@@ -145,6 +145,7 @@ impl Script {
         }
         if a.image.is_empty() {
             a.image = q.image;
+            a.cutout = q.cutout;
             a.zoom = q.zoom;
             a.pan_x = q.pan_x;
             a.pan_y = q.pan_y;

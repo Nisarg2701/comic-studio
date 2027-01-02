@@ -262,3 +262,39 @@ fn the_mcp_server_answers_and_stays_up() {
     assert_eq!(out[7]["result"]["isError"], true);
     assert!(out[8]["result"]["content"][0]["text"].as_str().unwrap().contains("\"doc\":\"t\""));
 }
+
+#[test]
+fn a_cut_out_is_set_kept_with_versions_and_goes_with_its_picture() {
+    let (t, io) = (Temp::new("cutout"), Temp::new("cutout-io"));
+    let (root, io) = (&t.0, &io.0);
+    let file = |n: &str, color: u8, alpha: u8| {
+        let p = format!("{io}/{n}");
+        image::RgbaImage::from_fn(8, 6, |x, _| image::Rgba([color, 0, 0, if x < 4 { alpha } else { 255 }])).save(&p).unwrap();
+        p
+    };
+    let call = |name: &str, pairs: &[(&str, &str)]| run(root, name, &Args::of(pairs)).unwrap_or_else(|e| panic!("{name}: {}", e.0));
+    call("story-new", &[("name", "Tram")]);
+    call("beat-add", &[("story", "tram"), ("action", "A crash."), ("lines", "SFX: BOOM\nMIRA: Run.")]);
+    call("script-new", &[("story", "tram"), ("name", "Main")]);
+    let k = ("script", "tram/main");
+    let on = ("panel", "1.1");
+    let panel = || load_script(root, "tram/main").unwrap().panels[0].clone();
+
+    call("panel-image", &[k, on, ("file", &file("a.png", 10, 255)), ("cutout", &file("cut.png", 20, 0))]);
+    call("line-edit", &[k, on, ("line", "1"), ("behind", "true")]);
+    assert!(run(root, "line-edit", &Args::of(&[k, on, ("line", "2"), ("behind", "true")])).is_err());
+    let shown = call("show", &[("doc", "tram/main"), ("at", "1.1")])["text"].as_str().unwrap().to_string();
+    assert!(shown.contains(&format!("cutout: {}", panel().cutout)) && shown.contains("BOOM {behind figure}"), "{shown}");
+    call("script-version", &[k, ("name", "one")]);
+
+    // The same picture again keeps the cut-out; another one takes it out and says so.
+    assert!(call("panel-image", &[k, on, ("file", &format!("{io}/a.png"))])["note"].is_null() && !panel().cutout.is_empty());
+    let gone = call("panel-image", &[k, on, ("file", &file("b.png", 30, 255))]);
+    assert!(gone["note"].as_str().unwrap().contains("cut-out") && panel().cutout.is_empty());
+    call("script-restore", &[k, ("version", "1")]);
+    assert!(!panel().cutout.is_empty() && panel().lines[0].behind);
+    call("panel-image", &[k, on, ("cutout", "")]);
+    assert!(panel().cutout.is_empty() && !panel().image.is_empty());
+    call("panel-image", &[k, on, ("cutout", &format!("{io}/cut.png"))]);
+    assert!(!call("panel-image", &[k, on, ("file", "")])["note"].is_null() && panel().cutout.is_empty());
+}

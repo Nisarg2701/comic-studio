@@ -55,10 +55,10 @@ panel-split | Split a panel in two. | *script=story/script; *panel=panel id or p
 panel-merge | Merge a panel into the one before it on the page. | *script=story/script; *panel=panel id or page.panel
 panel-move | Move a panel one place earlier or later. | *script=story/script; *panel=panel id or page.panel; *way=earlier or later
 panel-delete | Delete a panel. | *script=story/script; *panel=panel id or page.panel
-panel-image | Put a picture in a panel, or take it out. | *script=story/script; *panel=panel id or page.panel; file=JPG or PNG to copy in, or empty to take the picture out; zoom=100 to 400 percent; pan_x=-1000 to 1000; pan_y=-1000 to 1000
+panel-image | Put a picture in a panel, or take it out. Also its cut-out: the foreground figure, which sounds can pass behind. Another picture removes the cut-out. | *script=story/script; *panel=panel id or page.panel; file=JPG or PNG to copy in, or empty to take the picture out; cutout=PNG of the foreground figure on a see-through background, the same pixel size as the picture, or empty to take it away; zoom=100 to 400 percent; pan_x=-1000 to 1000; pan_y=-1000 to 1000
 panel-clean | Take the sparkle marks an image tool left out of a panel's picture. Look at the page afterwards: pale art can be mistaken for a mark. | *script=story/script; *panel=panel id or page.panel; look=more places to search, as left,top,right,bottom in thousandths of the picture with / between places; stars=marks to take out where you say, as middle x,middle y,half width in pixels with / between them; boxes=boxes to take out, as left,top,right,bottom in pixels with / between them; only=numbers of the found patches to repair, separated by commas; grid=true to draw the lines of grid paper back through
 line-add | Add a balloon, caption or sound to a panel. | *script=story/script; *panel=panel id or page.panel; *text=words; who=speaker, CAPTION, SFX or NOTE; mod=how it is said; at=place in reading order, from 1
-line-edit | Change the words of a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; text=; who=; mod=
+line-edit | Change the words of a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; text=; who=; mod=; behind=true to pass a sound behind the panel's cut-out figure, or false
 line-delete | Remove a balloon, caption or sound. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1
 line-place | Place a balloon on the page. Positions are thousandths of the panel. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; x=; y=; size=60 to 160 percent; tail=auto or point for the first tail, or none to remove every tail; tip_x=tip of the first tail; tip_y=; tails=every tail at once, as x,y of each tip with / between them, or empty for none; add_tail=x,y of each tail to add, with / between them; remove_tail=number of one tail to remove, from 1; chain=true or false; reset=true to go back to the automatic place
 line-design | Give a sound or balloon a design, or its usual look back. | *script=story/script; *panel=panel id or page.panel; *line=number of the line, from 1; *design=id of a design of the script or the studio, or empty for the usual look
@@ -349,6 +349,7 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
     let mut ids = seed();
     let mut made = String::new();
     let mut patches = None;
+    let mut dropped = false;
     let (mut p, mut q, mut k) = (0, 0, 0);
     if a.has("page") {
         p = s.find_page(&a.line("page"))?;
@@ -426,8 +427,13 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
         "panel-image" => {
             let x = &mut s.panels[q];
             if a.has("file") {
-                x.image = if a.line("file").is_empty() { String::new() } else { add_media(root, &a.line("file"))? };
+                dropped = x.set_image(if a.line("file").is_empty() { String::new() } else { add_media(root, &a.line("file"))? });
                 x.refit();
+            }
+            if a.has("cutout") {
+                x.cutout = if a.line("cutout").is_empty() { String::new() } else { add_cutout(root, &x.image, &a.line("cutout"))? };
+                // A new one came with the new picture, so nothing is missing.
+                dropped &= x.cutout.is_empty();
             }
             if a.has("zoom") {
                 x.zoom = a.num("zoom", 100, 400)?;
@@ -444,7 +450,7 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
                 return refuse("that panel has no picture");
             }
             let (name, found) = clean_media(root, &s.panels[q].image, &repair(a)?)?;
-            s.panels[q].image = name;
+            dropped = s.panels[q].set_image(name);
             patches = Some(found);
         }
         "line-add" => {
@@ -458,6 +464,12 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
                 l.who = a.line("who").to_uppercase();
             }
             a.set_line("mod", &mut l.how);
+            if a.has("behind") {
+                l.behind = a.yes("behind")?;
+                if l.behind && !l.is_sound() {
+                    return refuse("only a sound (SFX) can be behind the figure");
+                }
+            }
         }
         "line-delete" => drop(s.panels[q].lines.remove(k)),
         "line-place" => {
@@ -553,6 +565,7 @@ fn run_script(root: &str, name: &str, a: &Args) -> Res<Value> {
         &[("doc", key.into()), ("id", made.into()), ("number", number.into()), ("clashes", r.clashes.join("\n").into())]
             .into_iter()
             .chain(patches.map(|p| ("found", json!(p))))
+            .chain(dropped.then(|| ("note", "the picture changed, so the cut-out of the old one was removed".into())))
             .collect::<Vec<_>>(),
     ))
 }

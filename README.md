@@ -6,7 +6,7 @@ An offline studio for writing comics on Windows. Beats, scripts, lettered pages 
 
 - **Beats**: write, split, merge, reorder and group the story, with a strip that shows its pace.
 - **Script**: pages, panels and balloons first drafted from the beats and then edited on their own, with a warning when a balloon is crowded. Every saved version is kept and can be compared.
-- **Boards**: the finished page. Put pictures and pencil sketches in panels, write dialogue and place each balloon, tail and sound by hand.
+- **Boards**: the finished page. Put pictures and pencil sketches in panels, write dialogue and place each balloon, tail and sound by hand. A sound can pass behind a character, with a cut-out of the figure.
 - **Designs**: sounds and balloons beyond the usual look. Press one button on a finished panel to get lettering that suits its action and colours, or shape your own.
 - **Table read, notes and characters**: every line in order, reminders on panels, and sheets with reference photos that know where each character appears.
 - **Export**: PDF, PNG, print ready JPG and Markdown.

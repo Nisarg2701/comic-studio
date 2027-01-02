@@ -39,7 +39,7 @@ Folder names are lower case letters, digits and hyphens. In commands a story is 
 
 **Beat**: `id`; `section`; `action`; `lines`; `silent`; `notes`, never lettered; `characters`, ids of who is present beyond those named in the text.
 
-**Line**: `who`, the speaker; `mod`, as in `MIRA (off)`; `text`; `place`, only when it was moved by hand; `design`, in scripts only, the id of a design. `SFX` is a sound, `CAPTION` and `CARD` are boxes, `NOTE` is never lettered. An empty `who` continues the line before.
+**Line**: `who`, the speaker; `mod`, as in `MIRA (off)`; `text`; `place`, only when it was moved by hand; `design`, in scripts only, the id of a design; `behind`, in scripts only, true for a sound that passes behind the panel's cut-out figure, left out when false. `SFX` is a sound, `CAPTION` and `CARD` are boxes, `NOTE` is never lettered. An empty `who` continues the line before.
 
 **Place**: `x`, `y`, the centre inside the panel; `size`; `tail`, one of `auto`, `none`, `point`; `tip_x`, `tip_y` for `point`; `chain`, true to join the balloon before it; `more`, only when a balloon has several tails: the tips of the others as `[x, y]` pairs. `tail` and the tips of `more` are all measured in the panel, so they stay put when the balloon moves. With `tail` `none` there are no tails and `more` is empty.\n\n`line-place` numbers tails from 1, the first being the one `tail` describes. `--tails 200,900/500,950/800,900` sets them all, `--add_tail 500,950` adds, `--remove_tail 2` takes one away, `--tail none` takes all. A program from before `more` drops it when it saves a script, so restart agents that still run the old `comic.exe`.
 
@@ -49,7 +49,9 @@ Folder names are lower case letters, digits and hyphens. In commands a story is 
 
 **Page**: `id`, `title`, `grid`, `rh`, `spread`, `gutter`, `lead`, and `layout`, `book`, `extra` kept from imported files. `grid` is rows of letters, one letter for each panel: `a a b / c c c` puts panel 1 across two thirds of the top row. An empty grid means the usual layout. `rh` is the relative height of each row, `1, 1.5`. `spread` joins the page to the next. `book` holds words with `|` between: `bleed` fills the page with its one panel and no border, `inset` puts the last panel small in the lower right corner and leaves it out of the grid, and others such as `cover` are labels.
 
-**Panel**: `id`; `page`; `shot`; `beats`, ids of the beats it was made from; `text`; `lines`; `image`, a file in `media`; `zoom`, `pan_x`, `pan_y` from -1000 to 1000; `sketch`, pencil strokes as `points` x, y, x, y; `reference`, `extra`.
+**Panel**: `id`; `page`; `shot`; `beats`, ids of the beats it was made from; `text`; `lines`; `image`, a file in `media`; `cutout`, left out when there is none, a PNG in `media` of the picture's foreground figure on a see-through ground, the same pixel size as `image`; `zoom`, `pan_x`, `pan_y` from -1000 to 1000; `sketch`, pencil strokes as `points` x, y, x, y; `reference`, `extra`.
+
+**Behind the figure**: inside a panel with a cut-out the picture is drawn first, then the sounds with `behind`, then the cut-out with the picture's `zoom` and `pan`, then every other sound, balloon and caption. Without a cut-out `behind` does nothing. Another picture, or none, takes the cut-out out. `panel-image --cutout file.png` sets it and `--cutout ""` removes it; `line-edit --line 1 --behind true` sets the switch. A program from before this drops both when it saves a script, so restart a window or agent that still runs an old one.
 
 The script is a copy, not a view: after the first draft nothing done to the beats changes a script, and nothing done to a script changes the beats. `beats` in a panel is only a link back to where it came from.
 

@@ -85,6 +85,9 @@ pub fn view_panel(s: &Script, i: usize, label: &str, numbers: &Numbers) -> Strin
     if !q.image.is_empty() {
         out += &format!("image: {} zoom {} pan {},{}\n", q.image, q.zoom, q.pan_x, q.pan_y);
     }
+    if !q.cutout.is_empty() {
+        out += &format!("cutout: {}\n", q.cutout);
+    }
     if !q.sketch.is_empty() {
         out += &format!("sketch: {} strokes\n", q.sketch.len());
     }
@@ -95,6 +98,9 @@ pub fn view_panel(s: &Script, i: usize, label: &str, numbers: &Numbers) -> Strin
         }
         if !l.design.is_empty() {
             out += &format!(" {{design {} [{}]}}", s.design(&l.design).map_or("gone", |d| &d.name), l.design);
+        }
+        if l.behind && l.is_sound() {
+            out += " {behind figure}";
         }
         if l.crowded() {
             out += &format!(" (crowded: {} words)", count_words(&l.text));
