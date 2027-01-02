@@ -19,6 +19,7 @@ This is the finished page.
 - Click a panel, then **Add balloon**, and type.
 - Hindi and Gujarati can be typed anywhere, alone or beside English. On pages they use the comic font Baloo, which comes with the app, whatever font a design names. Other Indian scripts use the Nirmala font of Windows.
 - Drag a balloon to place it. Drag the pink dot to aim its tail.
+- For a voice from outside the panel, put `off` after the name: `MIRA (off): Wait.` (`off-screen` and `O.S.` work too). The tail runs out to the nearer side border. Aim the tail by hand to overrule it.
 - For a line said by several people at once, choose the balloon and press **Add tail**, then drag each dot to its speaker. With more than one tail the dots are numbered, and **Remove tail 2** takes away just that one. **No tail** and **Reset place** take the added ones too; Ctrl+Z brings them back.
 - Use the slider for size, **No tail** for a plain bubble, **Join to last** to link two balloons.
 - **Choose picture** puts art in the panel. Drag it to move it and turn the wheel to zoom.

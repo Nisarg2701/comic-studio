@@ -9,6 +9,7 @@ pub const PAGE_H: f64 = 2560.0;
 const LIVE: Cell = Cell { x: 41.0, y: 45.0, w: 1828.0, h: 2470.0 };
 pub const GUTTER: f64 = 44.0;
 pub const BORDER: f64 = 10.0;
+const OFF_GAP: f64 = 70.0;
 
 pub type Pt = (f64, f64);
 
@@ -194,6 +195,15 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         }
         // Placed by hand it may cross the gutter, but its words stay on the page. Otherwise it stays in the panel.
         let room = if l.place.is_none() { r } else { Cell { x: 0.0, y: 0.0, w: PAGE_W, h: PAGE_H } };
+        // Someone out of the panel: the tail runs to the nearer side border. Until it is placed by hand, the
+        // balloon waits near that side.
+        let off = ["off", "offscreen", "offpanel", "O.S"].iter().any(|w| has_word(&l.how, w));
+        let left = x < r.x + r.w / 2.0;
+        let x = match (off && l.place.is_none(), left) {
+            (false, _) => x,
+            (true, true) => r.x + rx + OFF_GAP,
+            (true, false) => r.x + r.w - rx - OFF_GAP,
+        };
         let x = keep_in(x, rx + 24.0, room.x, room.w);
         let y = keep_in(y, ry + 24.0, room.y, room.h);
         // Bumps and spikes reach out, so the tail of such a balloon has further to go.
@@ -201,7 +211,9 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         let first = match p.tail.as_str() {
             "point" => Some(r.at(p.tip_x, p.tip_y)),
             "none" => None,
-            _ if has_word(&l.how, "off") => Some((x - rx - 70.0 - reach, y + 10.0)),
+            // On the border, or just past a balloon that already crosses it. Low, so it shows in a tight panel.
+            _ if off && left => Some((r.x.min(x - rx - 40.0), y + ry * 0.8)),
+            _ if off => Some(((r.x + r.w).max(x + rx + 40.0), y + ry * 0.8)),
             _ => Some((x - rx * 0.42, y + ry + 58.0 + reach)),
         };
         let more = p.more.iter().take(p.tails().saturating_sub(1)).map(|t| r.at(t[0], t[1]));
