@@ -439,23 +439,26 @@ fn a_balloon_has_no_one_or_several_tails() {
 }
 
 #[test]
-fn a_voice_from_off_the_panel_points_at_the_border() {
+fn a_voice_from_off_the_panel_turns_its_tail_inward() {
     let half = |s: &str, _: Face| s.len() as f64 * 0.5;
     let r = Cell { x: 100.0, y: 0.0, w: 1000.0, h: 1000.0 };
     let one = |how: &str, place: Option<Place>| letters(&[Line { place, ..Line::new("MIRA", how, "Wait") }], r, &[], &half).remove(0);
     for how in ["off", "OFF", "off-screen", "offscreen", "O.S."] {
         let l = one(how, None);
-        assert_eq!(l.tips[0].0, r.x, "{how}");
+        assert!(l.inward && l.tips[0].0 > l.x - l.rx && l.tips[0].0 < l.x, "{how}: notched on the left");
         assert!((l.x - l.rx - r.x - 70.0).abs() < 1.0, "{how}: waits by the border");
+        let o = l.bitten(ellipse(l.x, l.y, l.rx, l.ry));
+        assert!(o.contains(&l.tips[0]) && o.len() < 72);
     }
-    // A balloon on the right points right, from where it was put.
+    // A balloon on the right is notched on the right, where it was put.
     let l = one("off", Some(Place::at(800, 500)));
-    assert_eq!((l.x, l.tips[0].0), (900.0, r.x + r.w));
-    // A tail aimed by hand stays, and a word that only starts like "off" is not it.
+    assert!(l.x == 900.0 && l.tips[0].0 > l.x);
+    // A tail aimed by hand is an ordinary one, and a word that only starts like "off" is not it.
     let mut p = Place::at(800, 500);
     p.aim(0, [500, 900]);
-    assert_eq!(one("off", Some(p)).tips, [(600.0, 900.0)]);
-    assert!(one("offended", None).tips[0].0 > r.x);
+    let aimed = one("off", Some(p));
+    assert!(!aimed.inward && aimed.tips == [(600.0, 900.0)]);
+    assert!(!one("offended", None).inward);
 }
 
 #[test]

@@ -222,8 +222,8 @@ impl Canvas {
             let neck = (0.3 * l.ry.min(o.ry)).min(20.0) * k + if ink { width } else { 0.0 };
             self.stroke((l.x * k, l.y * k), (o.x * k, o.y * k), neck, color);
         }
-        let mut parts: Vec<Vec<Pt>> = l.rim(d).into_iter().map(big).collect();
-        for &tip in &l.tips {
+        let mut parts: Vec<Vec<Pt>> = l.rim(d).into_iter().map(|o| big(l.bitten(o))).collect();
+        for &tip in l.tips.iter().skip(l.inward as usize) {
             // A thought trails off in bubbles.
             if d.shape == "cloud" {
                 let on = l.tail(tip);
@@ -341,8 +341,18 @@ impl Canvas {
                     let neck = (0.3 * l.ry.min(o.ry)).min(20.0) + edge * 2.0;
                     self.stroke((l.x * k, l.y * k), (o.x * k, o.y * k), neck * k, color);
                 }
-                self.fill(&[ellipse(l.x * k, l.y * k, (l.rx + edge) * k, (l.ry + edge) * k)], color);
-                for &tip in &l.tips {
+                if l.inward {
+                    // A notch has no bigger twin to show as its edge, so the ink is a line along the outline.
+                    let o: Vec<Pt> = l.bitten(ellipse(l.x, l.y, l.rx, l.ry)).into_iter().map(|q| (q.0 * k, q.1 * k)).collect();
+                    if edge > 0.0 {
+                        self.rim(std::slice::from_ref(&o), false, 9.0 * k, color);
+                    } else {
+                        self.fill(&[o], color);
+                    }
+                } else {
+                    self.fill(&[ellipse(l.x * k, l.y * k, (l.rx + edge) * k, (l.ry + edge) * k)], color);
+                }
+                for &tip in l.tips.iter().skip(l.inward as usize) {
                     let t = l.tail(tip).map(|q| (q.0 * k, q.1 * k));
                     if edge > 0.0 {
                         for i in 0..3 {

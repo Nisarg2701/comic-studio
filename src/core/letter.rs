@@ -57,6 +57,8 @@ pub struct Letter {
     pub rows: Vec<String>,
     /// Where each tail of a balloon points.
     pub tips: Vec<Pt>,
+    /// The first tail turns inward: its tip is the bottom of a notch in the outline.
+    pub inward: bool,
     pub joins: Option<usize>,
     pub look: Option<Design>,
     /// The letters of a designed sound.
@@ -150,6 +152,7 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
             lead: 0.0,
             rows: vec![],
             tips: vec![],
+            inward: false,
             joins: None,
             look: None,
             marks: vec![],
@@ -195,10 +198,15 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         }
         // Placed by hand it may cross the gutter, but its words stay on the page. Otherwise it stays in the panel.
         let room = if l.place.is_none() { r } else { Cell { x: 0.0, y: 0.0, w: PAGE_W, h: PAGE_H } };
-        // Someone out of the panel: the tail runs to the nearer side border. Until it is placed by hand, the
-        // balloon waits near that side.
+        // Someone out of the panel: the tail turns inward on the side nearer the border. Until it is placed by
+        // hand, the balloon waits near that side.
         let off = ["off", "offscreen", "offpanel", "O.S"].iter().any(|w| has_word(&l.how, w));
         let left = x < r.x + r.w / 2.0;
+        // A cloud's bumps would hide a notch, so its bubbles trail to the border instead.
+        let cloud = look.as_ref().is_some_and(|d| d.shape == "cloud");
+        let inward = off && p.tail == "auto" && !cloud;
+        // Wider, so the notch does not touch the words.
+        let rx = if inward { rx + 18.0 * sc } else { rx };
         let x = match (off && l.place.is_none(), left) {
             (false, _) => x,
             (true, true) => r.x + rx + OFF_GAP,
@@ -208,10 +216,13 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         let y = keep_in(y, ry + 24.0, room.y, room.h);
         // Bumps and spikes reach out, so the tail of such a balloon has further to go.
         let reach = look.as_ref().map_or(0.0, |d| if ["cloud", "burst", "electric"].contains(&d.shape.as_str()) { ry * 0.55 } else { 0.0 });
+        // As deep as the room beside the words.
+        let depth = if boxed { 22.0 } else { 42.0 * sc };
         let first = match p.tail.as_str() {
             "point" => Some(r.at(p.tip_x, p.tip_y)),
             "none" => None,
-            // On the border, or just past a balloon that already crosses it. Low, so it shows in a tight panel.
+            _ if inward => Some((if left { x - rx + depth } else { x + rx - depth }, y)),
+            // On the border, or just past a balloon that already crosses it.
             _ if off && left => Some((r.x.min(x - rx - 40.0), y + ry * 0.8)),
             _ if off => Some(((r.x + r.w).max(x + rx + 40.0), y + ry * 0.8)),
             _ => Some((x - rx * 0.42, y + ry + 58.0 + reach)),
@@ -219,7 +230,7 @@ pub fn letters(lines: &[Line], r: Cell, designs: &[Design], measure: Measure) ->
         let more = p.more.iter().take(p.tails().saturating_sub(1)).map(|t| r.at(t[0], t[1]));
         let tips = first.into_iter().chain(more).collect();
         let joins = chain_target(lines, k).filter(|_| p.chain).and_then(|j| out.iter().position(|o| o.line == j));
-        out.push(Letter { x, y, rx, ry, size, lead, rows, tips, joins, look, ..base });
+        out.push(Letter { x, y, rx, ry, size, lead, rows, tips, inward, joins, look, ..base });
     }
     out
 }
@@ -245,6 +256,29 @@ impl Letter {
         let a = ((tip.1 - self.y) / self.ry).atan2((tip.0 - self.x) / self.rx);
         let on = |a: f64| (self.x + self.rx * 0.9 * a.cos(), self.y + self.ry * 0.9 * a.sin());
         [on(a - 0.2), tip, on(a + 0.2)]
+    }
+    /// An outline of this balloon with the notch of an inward tail cut into it.
+    pub fn bitten(&self, outline: Vec<Pt>) -> Vec<Pt> {
+        let Some(&tip) = self.tips.first().filter(|_| self.inward) else { return outline };
+        let angle = |p: &Pt| ((p.1 - self.y) / self.ry).atan2((p.0 - self.x) / self.rx);
+        let at = angle(&tip);
+        let near = |p: &Pt| {
+            let d = (angle(p) - at).rem_euclid(std::f64::consts::TAU);
+            d.min(std::f64::consts::TAU - d) < 0.3
+        };
+        // Starts outside the notch, so the points it replaces are one run.
+        let Some(start) = outline.iter().position(|p| !near(p)) else { return outline };
+        let mut out = vec![];
+        let mut cut = false;
+        for p in outline[start..].iter().chain(&outline[..start]) {
+            if !near(p) {
+                out.push(*p);
+            } else if !cut {
+                out.push(tip);
+                cut = true;
+            }
+        }
+        out
     }
     pub fn holds(&self, x: f64, y: f64) -> bool {
         (x - self.x).abs() <= self.rx && (y - self.y).abs() <= self.ry
